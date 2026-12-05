@@ -1,0 +1,83 @@
+<?php
+// Session windows: when sign-in is open, and what food is on offer.
+declare(strict_types=1);
+
+/** The session whose window is open right now, or null. */
+function current_session(?DateTimeImmutable $now = null): ?array
+{
+    $now = $now ?? new DateTimeImmutable('now');
+    $q = db()->prepare('SELECT * FROM sessions WHERE active = 1 AND weekday = ? AND start_time <= ? AND end_time > ?
+                        ORDER BY start_time LIMIT 1');
+    $hm = $now->format('H:i');
+    $q->execute([(int)$now->format('N'), $hm, $hm]);
+    return $q->fetch() ?: null;
+}
+
+/** The next session to open after now: ['session' => row, 'starts' => DateTimeImmutable] or null. */
+function next_session(?DateTimeImmutable $now = null): ?array
+{
+    $now = $now ?? new DateTimeImmutable('now');
+    $sessions = db()->query('SELECT * FROM sessions WHERE active = 1')->fetchAll();
+    $best = null;
+    foreach ($sessions as $s) {
+        for ($d = 0; $d <= 7; $d++) {
+            $day = $now->modify("+$d day");
+            if ((int)$day->format('N') !== (int)$s['weekday']) {
+                continue;
+            }
+            [$hh, $mm] = array_map('intval', explode(':', $s['start_time']));
+            $start = $day->setTime($hh, $mm);
+            if ($start <= $now) {
+                continue;
+            }
+            if (!$best || $start < $best['starts']) {
+                $best = ['session' => $s, 'starts' => $start];
+            }
+            break;
+        }
+    }
+    return $best;
+}
+
+function food_options(int $sessionId, bool $activeOnly = true): array
+{
+    $q = db()->prepare('SELECT * FROM food_options WHERE session_id = ?' . ($activeOnly ? ' AND active = 1' : '')
+                       . ' ORDER BY sort_order, id');
+    $q->execute([$sessionId]);
+    return $q->fetchAll();
+}
+
+function session_by_id(int $id): ?array
+{
+    $q = db()->prepare('SELECT * FROM sessions WHERE id = ?');
+    $q->execute([$id]);
+    return $q->fetch() ?: null;
+}
+
+/**
+ * What the kiosk should do now.
+ * Demo mode keeps sign-in open all the time, using the chosen session's settings.
+ */
+function kiosk_state(): array
+{
+    $demo = setting('demo_mode') === '1';
+    $session = null;
+    if ($demo) {
+        $id = (int)setting('demo_session_id');
+        $session = $id ? session_by_id($id) : null;
+        if (!$session) {
+            $session = db()->query('SELECT * FROM sessions ORDER BY food_enabled DESC, id LIMIT 1')->fetch() ?: null;
+        }
+        if (!$session) {
+            $session = ['id' => 0, 'name' => 'Demo session', 'food_enabled' => 0, 'start_time' => '00:00', 'end_time' => '23:59'];
+        }
+    } else {
+        $session = current_session();
+    }
+    return ['demo' => $demo, 'session' => $session];
+}
+
+function session_label(array $s): string
+{
+    return $s['name'] . ' (' . weekday_name((int)$s['weekday']) . ' ' . $s['start_time'] . '–' . $s['end_time'] . ')';
+}

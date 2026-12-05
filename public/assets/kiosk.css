@@ -1,0 +1,105 @@
+[hidden] { display: none !important; }
+:root {
+  --green: #1d3b2a;
+  --green-2: #2f6b45;
+  --accent: #e8a33d;
+  --paper: #f7f4ee;
+  --ink: #1b1b1b;
+  --muted: #5d5d5d;
+  --error: #a4161a;
+  --radius: 14px;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+html { height: 100%; }
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 22px;
+  line-height: 1.4;
+  -webkit-user-select: none; user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  display: flex; flex-direction: column;
+}
+input, textarea { -webkit-user-select: text; user-select: text; }
+
+.demo-banner {
+  background: var(--accent); color: #2b1a00; text-align: center;
+  font-weight: 700; padding: 8px 12px; font-size: 18px;
+}
+.top {
+  background: var(--green); color: #fff;
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 14px 28px;
+}
+.brand { display: flex; align-items: center; gap: 14px; font-size: 26px; font-weight: 700; }
+.clock { font-size: 26px; font-variant-numeric: tabular-nums; }
+.top-right { display: flex; align-items: center; gap: 22px; }
+.admin-link {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 8px 14px;
+  color: #cfe0d5; text-decoration: none; font-size: 17px; font-weight: 600;
+  border: 1px solid rgba(255,255,255,.3); border-radius: 10px;
+}
+.admin-link:active { background: rgba(255,255,255,.15); }
+
+main { flex: 1; display: flex; justify-content: center; align-items: flex-start; padding: 24px 20px 40px; }
+.screen { width: 100%; max-width: 760px; }
+h1 { font-size: 40px; line-height: 1.15; margin: 8px 0 12px; color: var(--green); }
+.lead { font-size: 26px; margin: 0 0 22px; }
+.muted { color: var(--muted); }
+.small { font-size: 18px; }
+.hint { color: var(--muted); font-size: 19px; margin: 6px 0 0; }
+
+label { display: block; font-weight: 600; margin: 22px 0 8px; }
+input[type=text], input[type=email] {
+  width: 100%; font-size: 30px; padding: 16px 18px;
+  border: 3px solid #b9b2a5; border-radius: var(--radius); background: #fff; color: var(--ink);
+}
+input:focus { outline: none; border-color: var(--green-2); box-shadow: 0 0 0 4px rgba(47,107,69,.25); }
+input.pc { text-transform: uppercase; letter-spacing: .2em; max-width: 260px; font-weight: 700; }
+
+button { font: inherit; cursor: pointer; }
+.big {
+  display: block; width: 100%; margin-top: 28px;
+  font-size: 30px; font-weight: 700; padding: 22px;
+  border-radius: var(--radius); border: 3px solid var(--green); background: #fff; color: var(--green);
+}
+.big.primary { background: var(--green); color: #fff; }
+.big:active { transform: scale(.99); }
+.big[disabled] { opacity: .6; }
+.link { background: none; border: none; color: var(--green-2); text-decoration: underline; font-size: 22px; margin: 22px auto 0; display: block; padding: 10px; }
+
+.error { color: var(--error); font-weight: 700; min-height: 1.4em; margin: 16px 0 0; }
+
+.choices { display: grid; gap: 16px; margin-top: 18px; }
+.choice {
+  font-size: 30px; font-weight: 700; padding: 26px; text-align: left;
+  border-radius: var(--radius); border: 3px solid var(--green-2); background: #fff; color: var(--ink);
+}
+.choice.none { border-color: #b9b2a5; color: var(--muted); font-weight: 600; }
+.choice:active { background: #e7f0ea; }
+
+.hs-text {
+  background: #fff; border: 2px solid #d6cfc2; border-radius: var(--radius);
+  padding: 18px 22px; max-height: 30vh; overflow: auto; white-space: pre-wrap; font-size: 21px;
+}
+.check { display: flex; align-items: center; gap: 16px; font-weight: 600; margin: 14px 0 0; padding: 8px 0; }
+.check input { width: 38px; height: 38px; flex: none; accent-color: var(--green-2); }
+#email-address { margin-top: 12px; }
+
+.done { text-align: center; }
+.tick {
+  width: 120px; height: 120px; border-radius: 50%; margin: 10px auto 10px;
+  background: var(--green-2); color: #fff; font-size: 78px; line-height: 120px; font-weight: 700;
+}
+
+@media (max-width: 600px) {
+  body { font-size: 19px; }
+  h1 { font-size: 30px; }
+  .lead { font-size: 21px; }
+  .big, .choice { font-size: 24px; padding: 18px; }
+  .top { padding: 10px 16px; }
+  .brand { font-size: 20px; }
+  .clock { display: none; }
+}
