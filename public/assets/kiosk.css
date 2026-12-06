@@ -86,7 +86,27 @@ button { font: inherit; cursor: pointer; }
 }
 .check { display: flex; align-items: center; gap: 16px; font-weight: 600; margin: 14px 0 0; padding: 8px 0; }
 .check input { width: 38px; height: 38px; flex: none; accent-color: var(--green-2); }
-#email-address { margin-top: 12px; }
+
+/* Start screen: Member, Visitor, Sign out */
+.home-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 10px; }
+.home-btn {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  width: 100%; min-height: 190px; padding: 22px; border-radius: 20px; border: 3px solid var(--green);
+  background: var(--green); color: #fff; box-shadow: 0 4px 0 rgba(0,0,0,.18);
+}
+.home-btn b { font-size: 44px; line-height: 1.1; }
+.home-btn span { font-size: 24px; opacity: .9; }
+.home-btn.visitor { background: var(--green-2); border-color: var(--green-2); }
+.home-btn.out { min-height: 110px; margin-top: 20px; background: #fff; color: #8a3b12; border-color: #c46a2b; flex-direction: row; gap: 18px; }
+.home-btn.out b { font-size: 36px; }
+.home-btn.out span { font-size: 22px; color: var(--muted); }
+.home-btn:active { transform: translateY(2px); box-shadow: 0 2px 0 rgba(0,0,0,.18); }
+.closed-box { background: #fff; border: 2px solid #d6cfc2; border-radius: 20px; padding: 10px 26px 18px; text-align: center; }
+.closed-box h2 { color: var(--green); font-size: 34px; margin: 10px 0 6px; }
+.center { text-align: center; margin-top: 22px; }
+.opt { font-weight: 400; color: var(--muted); }
+input.phone { max-width: 420px; letter-spacing: .05em; }
+.done.out .tick { background: #c46a2b; }
 
 .done { text-align: center; }
 .tick {
@@ -99,6 +119,9 @@ button { font: inherit; cursor: pointer; }
   h1 { font-size: 30px; }
   .lead { font-size: 21px; }
   .big, .choice { font-size: 24px; padding: 18px; }
+  .home-buttons { gap: 12px; }
+  .home-btn { min-height: 130px; }
+  .home-btn b { font-size: 32px; }
   .top { padding: 10px 16px; }
   .brand { font-size: 20px; }
   .clock { display: none; }

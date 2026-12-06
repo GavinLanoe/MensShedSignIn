@@ -54,14 +54,25 @@ function session_by_id(int $id): ?array
     return $q->fetch() ?: null;
 }
 
+/** The extra (unscheduled) session an admin has started and not yet ended, or null. */
+function running_extra_session(): ?array
+{
+    return db()->query("SELECT * FROM extra_sessions WHERE ended_at = '' ORDER BY id DESC LIMIT 1")->fetch() ?: null;
+}
+
+const OUTSIDE_SESSION = 'Outside session times';
+
 /**
- * What the kiosk should do now.
- * Demo mode keeps sign-in open all the time, using the chosen session's settings.
+ * What the kiosk should do now. 'session' is what sign-ins are recorded against, or null when sign-in is closed:
+ * a scheduled session (in its time window), else an extra session started by an admin, else (if the "any time"
+ * setting is on) a plain "Outside session times" entry. 'key' tells them apart, so a sign-in started under one
+ * isn't finished under another. Demo mode keeps sign-in open all the time, using the chosen session's settings.
  */
 function kiosk_state(): array
 {
     $demo = setting('demo_mode') === '1';
     $session = null;
+    $kind = '';
     if ($demo) {
         $id = (int)setting('demo_session_id');
         $session = $id ? session_by_id($id) : null;
@@ -71,10 +82,37 @@ function kiosk_state(): array
         if (!$session) {
             $session = ['id' => 0, 'name' => 'Demo session', 'food_enabled' => 0, 'start_time' => '00:00', 'end_time' => '23:59'];
         }
-    } else {
-        $session = current_session();
+        $kind = 'demo';
+    } elseif ($session = current_session()) {
+        $kind = 'scheduled';
+    } elseif ($x = running_extra_session()) {
+        $session = ['id' => 0, 'extra_id' => (int)$x['id'], 'name' => $x['name'], 'food_enabled' => 0,
+                    'start_time' => substr($x['started_at'], 11, 5), 'end_time' => ''];
+        $kind = 'extra';
+    } elseif (setting('any_time', '1') === '1') {
+        $session = ['id' => 0, 'name' => OUTSIDE_SESSION, 'food_enabled' => 0, 'start_time' => '', 'end_time' => ''];
+        $kind = 'outside';
     }
-    return ['demo' => $demo, 'session' => $session];
+    $key = $session ? $kind . ':' . ($session['extra_id'] ?? $session['id']) : '';
+    return ['demo' => $demo, 'session' => $session, 'kind' => $kind, 'key' => $key];
+}
+
+/** Today's sign-ins of people still in the building (not signed out). */
+function open_signins(?int $memberId = null, ?bool $demo = null): array
+{
+    $sql = "SELECT * FROM signins WHERE signin_date = ? AND signout_time = ''";
+    $args = [date('Y-m-d')];
+    if ($memberId !== null) {
+        $sql .= ' AND member_id = ?';
+        $args[] = $memberId;
+    }
+    if ($demo !== null) {
+        $sql .= ' AND demo = ?';
+        $args[] = $demo ? 1 : 0;
+    }
+    $q = db()->prepare($sql . ' ORDER BY signin_time');
+    $q->execute($args);
+    return $q->fetchAll();
 }
 
 function session_label(array $s): string

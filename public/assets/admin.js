@@ -46,3 +46,29 @@ document.querySelectorAll('select[data-freq]').forEach(function (sel) {
   document.getElementById('kiosk-stay').addEventListener('click', reset);
   reset();
 })();
+
+// Who's here: reveal one person's emergency contact, or everyone's; print the list.
+document.addEventListener('click', function (e) {
+  var b = e.target.closest('[data-reveal]');
+  if (b) {
+    var row = document.getElementById(b.getAttribute('data-reveal'));
+    if (row) {
+      row.hidden = !row.hidden;
+      b.setAttribute('aria-expanded', row.hidden ? 'false' : 'true');
+      b.textContent = row.hidden ? 'Emergency contact' : 'Hide contact';
+    }
+  }
+  if (e.target.closest('[data-print]')) window.print();
+  var all = e.target.closest('#show-all-contacts');
+  if (all) {
+    var showing = all.getAttribute('data-showing') === '1';
+    document.querySelectorAll('[data-reveal]').forEach(function (btn) {
+      var row = document.getElementById(btn.getAttribute('data-reveal'));
+      if (row) row.hidden = showing;
+      btn.setAttribute('aria-expanded', showing ? 'false' : 'true');
+      btn.textContent = showing ? 'Emergency contact' : 'Hide contact';
+    });
+    all.setAttribute('data-showing', showing ? '0' : '1');
+    all.textContent = showing ? 'Show all emergency contacts' : 'Hide all emergency contacts';
+  }
+});

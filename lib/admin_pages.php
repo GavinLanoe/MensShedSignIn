@@ -25,19 +25,19 @@ function head(string $title, bool $nav = true): void
     $site = setting('site_name');
     $page = $_GET['p'] ?? 'dashboard';
     $links = [
-        'dashboard' => 'Today', 'members' => 'Visitors', 'sessions' => 'Sessions & food',
+        'dashboard' => 'Today', 'here' => "Who's here", 'members' => 'People', 'sessions' => 'Sessions & food',
         'signins' => 'Sign-in log', 'reports' => 'Reports', 'settings' => 'Settings', 'admins' => 'Admins',
     ];
     echo '<!DOCTYPE html><html lang="en-GB"><head><meta charset="utf-8">'
         . '<meta name="viewport" content="width=device-width, initial-scale=1">'
         . '<title>' . h($title) . ' – ' . h($site) . ' admin</title>'
         . '<link rel="icon" href="../assets/icon.svg" type="image/svg+xml">'
-        . '<link rel="stylesheet" href="../assets/admin.css?v=2">'
-        . '<script src="../assets/admin.js?v=2" defer></script>';
+        . '<link rel="stylesheet" href="../assets/admin.css?v=3">'
+        . '<script src="../assets/admin.js?v=3" defer></script>';
     $kiosk = !empty($_SESSION['from_kiosk']);
     $osk = $kiosk && setting('osk') !== '0';
     if ($osk) {
-        echo '<link rel="stylesheet" href="../assets/osk.css?v=1"><script src="../assets/osk.js?v=1" defer></script>';
+        echo '<link rel="stylesheet" href="../assets/osk.css?v=1"><script src="../assets/osk.js?v=2" defer></script>';
     }
     echo '</head><body' . ($kiosk ? ' data-kiosk-idle="' . ($nav ? 120 : 60) . '"' : '') . ($osk ? ' data-osk' : '') . '>';
     echo '<header class="bar"><a class="brand" href="./"><img src="../assets/icon.svg" alt="" width="30" height="30"> '
@@ -170,8 +170,12 @@ function page_login(): void
 
 function page_dashboard(): void
 {
-    if (is_post() && ($_POST['action'] ?? '') === 'manual') {
-        manual_signin();
+    if (is_post()) {
+        if (($_POST['action'] ?? '') === 'manual') {
+            manual_signin();
+        }
+        extra_session_action($_POST['action'] ?? '');
+        redirect('dashboard');
     }
     $state = kiosk_state();
     $today = date('Y-m-d');
@@ -180,9 +184,16 @@ function page_dashboard(): void
     echo '<div class="tiles">';
     if ($state['demo']) {
         echo '<div class="tile warn"><b>Demo mode</b><span>Sign-in screen open for practice</span></div>';
-    } elseif ($state['session']) {
+    } elseif ($state['kind'] === 'scheduled') {
         echo '<div class="tile good"><b>Sign-in is OPEN</b><span>' . h($state['session']['name']) . ' until '
             . h($state['session']['end_time']) . '</span></div>';
+    } elseif ($state['kind'] === 'extra') {
+        echo '<div class="tile good"><b>Extra session</b><span>' . h($state['session']['name']) . ', since '
+            . h($state['session']['start_time']) . '</span></div>';
+    } elseif ($state['kind'] === 'outside') {
+        $n = next_session();
+        echo '<div class="tile"><b>No session on</b><span>People can still sign in and out.'
+            . ($n ? ' Next: ' . h($n['session']['name']) . ', ' . h($n['starts']->format('l j F H:i')) : '') . '</span></div>';
     } else {
         $n = next_session();
         echo '<div class="tile"><b>Sign-in is closed</b><span>'
@@ -192,6 +203,8 @@ function page_dashboard(): void
     $q = db()->prepare('SELECT * FROM signins WHERE signin_date = ? AND demo = 0 ORDER BY signin_time');
     $q->execute([$today]);
     $rows = $q->fetchAll();
+    $inNow = count(array_filter($rows, fn($r) => $r['signout_time'] === ''));
+    echo '<a class="tile link-tile" href="./?p=here"><b>' . $inNow . '</b><span>in the building now ›</span></a>';
     echo '<div class="tile"><b>' . count($rows) . '</b><span>signed in today</span></div>';
     $food = [];
     foreach ($rows as $r) {
@@ -208,9 +221,10 @@ function page_dashboard(): void
     if (!$rows) {
         echo '<p class="muted">Nobody has signed in yet today.</p>';
     } else {
-        echo '<table><thead><tr><th>Time</th><th>Name</th><th>Session</th><th>Food</th><th>Email</th></tr></thead><tbody>';
+        echo '<table><thead><tr><th>In</th><th>Out</th><th>Name</th><th>Type</th><th>Session</th><th>Food</th><th>Email</th></tr></thead><tbody>';
         foreach ($rows as $r) {
-            echo '<tr><td>' . h(substr($r['signin_time'], 0, 5)) . '</td><td>' . h($r['member_name']) . '</td><td>'
+            echo '<tr><td>' . h(substr($r['signin_time'], 0, 5)) . '</td><td>' . ($r['signout_time'] === '' ? '<span class="tag in">still here</span>' : h(substr($r['signout_time'], 0, 5)))
+                . '</td><td>' . h($r['member_name']) . '</td><td>' . h(type_label($r['person_type'])) . '</td><td>'
                 . h($r['session_name']) . '</td><td>' . h($r['food_choice'] ?: '–') . '</td><td>'
                 . h($r['email_requested'] ? $r['email_status'] : '–') . '</td></tr>';
         }
@@ -234,12 +248,17 @@ function page_dashboard(): void
         echo '<option value="' . (int)$m['id'] . '">' . h($m['first_name'] . ' ' . $m['last_name'] . ' (' . $m['postcode'] . ')') . '</option>';
     }
     echo '</select></label><label>Session <select name="session_id" required>';
+    if ($state['kind'] === 'extra' || $state['kind'] === 'outside') {
+        echo '<option value="now" selected>' . h($state['session']['name']) . ' (now)</option>';
+        $cur = null;
+    }
     foreach ($sessions as $s) {
         $sel = $cur && (int)$cur['id'] === (int)$s['id'] ? ' selected' : '';
         echo '<option value="' . (int)$s['id'] . '"' . $sel . '>' . h(session_label($s)) . '</option>';
     }
     echo '</select></label><label>Food <input name="food_choice" placeholder="Leave empty for none" maxlength="60"></label>'
         . '<button class="btn primary">Sign in</button></form>';
+    extra_session_card();
     foot();
 }
 
@@ -248,15 +267,21 @@ function manual_signin(): void
     $m = db()->prepare('SELECT * FROM members WHERE id = ?');
     $m->execute([(int)($_POST['member_id'] ?? 0)]);
     $m = $m->fetch();
-    $s = session_by_id((int)($_POST['session_id'] ?? 0));
+    if (($_POST['session_id'] ?? '') === 'now') {
+        $st = kiosk_state();
+        $s = $st['kind'] === 'extra' || $st['kind'] === 'outside' ? $st['session'] : null;
+    } else {
+        $s = session_by_id((int)($_POST['session_id'] ?? 0));
+    }
     if (!$m || !$s) {
         flash('Please choose a person and a session.', 'error');
         redirect('dashboard');
     }
-    db()->prepare('INSERT INTO signins (member_id, member_name, session_id, session_name, signin_date, signin_time, food_choice, agreed_hs, email_status)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)')
-        ->execute([$m['id'], trim($m['first_name'] . ' ' . $m['last_name']), $s['id'], $s['name'], date('Y-m-d'), date('H:i:s'),
-            mb_substr(trim($_POST['food_choice'] ?? ''), 0, 60), 'signed in by ' . ($_SESSION['admin_name'] ?? 'admin')]);
+    db()->prepare('INSERT INTO signins (member_id, member_name, session_id, session_name, extra_session_id, signin_date, signin_time,
+                   food_choice, agreed_hs, email_status, person_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)')
+        ->execute([$m['id'], trim($m['first_name'] . ' ' . $m['last_name']), $s['id'] ?: null, $s['name'], $s['extra_id'] ?? null,
+            date('Y-m-d'), date('H:i:s'), mb_substr(trim($_POST['food_choice'] ?? ''), 0, 60),
+            'signed in by ' . ($_SESSION['admin_name'] ?? 'admin'), $m['member_type']]);
     flash($m['first_name'] . ' has been signed in.');
     redirect('dashboard');
 }
@@ -275,10 +300,11 @@ function page_members(): void
             db()->prepare('DELETE FROM members WHERE id = ?')->execute([$id]);
             flash('Removed. Their past visits still count in the reports.');
         }
-        redirect('members', array_filter(['q' => $_POST['q'] ?? '', 'show' => $_POST['show'] ?? '']));
+        redirect('members', array_filter(['q' => $_POST['q'] ?? '', 'show' => $_POST['show'] ?? '', 'type' => $_POST['type'] ?? '']));
     }
     $qtext = trim($_GET['q'] ?? '');
     $show = $_GET['show'] ?? 'active';
+    $type = in_array($_GET['type'] ?? '', ['member', 'volunteer', 'visitor'], true) ? $_GET['type'] : '';
     $sql = 'SELECT m.*, (SELECT MAX(signin_date) FROM signins s WHERE s.member_id = m.id AND s.demo = 0) AS last_visit,
                    (SELECT COUNT(*) FROM signins s WHERE s.member_id = m.id AND s.demo = 0) AS visits
             FROM members m WHERE 1';
@@ -287,6 +313,10 @@ function page_members(): void
         $sql .= ' AND active = 1';
     } elseif ($show === 'inactive') {
         $sql .= ' AND active = 0';
+    }
+    if ($type !== '') {
+        $sql .= ' AND member_type = ?';
+        $args[] = $type;
     }
     if ($qtext !== '') {
         $sql .= " AND (first_name || ' ' || last_name || ' ' || postcode || ' ' || email) LIKE ?";
@@ -297,7 +327,7 @@ function page_members(): void
     $q->execute($args);
     $rows = $q->fetchAll();
 
-    head('Visitors and members');
+    head('People: members and visitors');
     echo '<p class="muted">People on this list can sign in with their first name and the last 3 characters of their postcode. '
         . 'Switching someone off stops them signing in but keeps their record.</p>';
     echo '<div class="toolbar"><a class="btn primary" href="./?p=member">Add a person</a> <a class="btn" href="./?p=import">Import from a spreadsheet (CSV)</a>'
@@ -307,18 +337,24 @@ function page_members(): void
     foreach (['active' => 'Can sign in', 'inactive' => 'Switched off', 'all' => 'Everyone'] as $k => $v) {
         echo '<option value="' . $k . '"' . ($show === $k ? ' selected' : '') . '>' . $v . '</option>';
     }
+    echo '</select><select name="type"><option value="">All types</option>';
+    foreach (['member' => 'Members', 'volunteer' => 'Volunteers', 'visitor' => 'Visitors'] as $k => $v) {
+        echo '<option value="' . $k . '"' . ($type === $k ? ' selected' : '') . '>' . $v . '</option>';
+    }
     echo '</select><button class="btn">Search</button></form></div>';
     echo '<p>' . count($rows) . ' ' . (count($rows) === 1 ? 'person' : 'people') . '</p>';
-    echo '<table><thead><tr><th>Name</th><th>Postcode</th><th>Signs in with</th><th>Type</th><th>Email</th><th>Visits</th><th>Last visit</th><th></th></tr></thead><tbody>';
+    echo '<table><thead><tr><th>Name</th><th>Postcode</th><th>Signs in with</th><th>Type</th><th>Email</th><th>Emergency contact</th><th>Visits</th><th>Last visit</th><th></th></tr></thead><tbody>';
     foreach ($rows as $r) {
         $cls = $r['active'] ? '' : ' class="off"';
         echo "<tr$cls><td><a href=\"./?p=member&id=" . (int)$r['id'] . '">' . h($r['first_name'] . ' ' . $r['last_name']) . '</a>'
-            . ($r['active'] ? '' : ' <span class="tag">switched off</span>') . '</td>'
+            . ($r['active'] ? '' : ' <span class="tag">switched off</span>')
+            . ($r['source'] === 'kiosk' || $r['source'] === 'kiosk-demo' ? ' <span class="tag" title="They added themselves at the sign-in screen">added at the screen</span>' : '') . '</td>'
             . '<td>' . h($r['postcode']) . '</td><td><code>' . h($r['first_name']) . ' / ' . h(postcode_tail($r['postcode'])) . '</code></td>'
-            . '<td>' . h($r['member_type']) . '</td><td>' . h($r['email']) . '</td><td>' . (int)$r['visits'] . '</td>'
+            . '<td>' . h(type_label($r['member_type'])) . '</td><td>' . h($r['email']) . '</td>'
+            . '<td>' . ($r['emergency_name'] !== '' || $r['emergency_phone'] !== '' ? 'Yes' : '<span class="muted">None</span>') . '</td><td>' . (int)$r['visits'] . '</td>'
             . '<td>' . h($r['last_visit'] ? date('j M Y', strtotime($r['last_visit'])) : '–') . '</td><td class="actions">'
             . '<form method="post">' . csrf_field() . '<input type="hidden" name="id" value="' . (int)$r['id'] . '">'
-            . '<input type="hidden" name="q" value="' . h($qtext) . '"><input type="hidden" name="show" value="' . h($show) . '">'
+            . '<input type="hidden" name="q" value="' . h($qtext) . '"><input type="hidden" name="show" value="' . h($show) . '"><input type="hidden" name="type" value="' . h($type) . '">'
             . '<button class="btn small" name="action" value="toggle">' . ($r['active'] ? 'Switch off' : 'Switch on') . '</button> '
             . '<button class="btn small danger" name="action" value="delete" data-confirm="Remove ' . h($r['first_name'] . ' ' . $r['last_name'])
             . ' completely?">Remove</button></form></td></tr>';
@@ -335,9 +371,12 @@ function member_fields(): array
         'postcode' => clean_postcode($_POST['postcode'] ?? ''),
         'email' => trim($_POST['email'] ?? ''),
         'phone' => trim($_POST['phone'] ?? ''),
-        'member_type' => in_array($_POST['member_type'] ?? '', ['visitor', 'member', 'volunteer'], true) ? $_POST['member_type'] : 'visitor',
+        'member_type' => in_array($_POST['member_type'] ?? '', ['visitor', 'member', 'volunteer'], true) ? $_POST['member_type'] : 'member',
         'active' => !empty($_POST['active']) ? 1 : 0,
         'notes' => trim($_POST['notes'] ?? ''),
+        'emergency_name' => mb_substr(trim($_POST['emergency_name'] ?? ''), 0, 80),
+        'emergency_phone' => mb_substr(trim($_POST['emergency_phone'] ?? ''), 0, 30),
+        'emergency_note' => mb_substr(trim($_POST['emergency_note'] ?? ''), 0, 500),
     ];
 }
 
@@ -396,7 +435,8 @@ function page_member(): void
         }
         $m = $f + ['id' => $id];
     }
-    $m = $m ?? ['first_name' => '', 'last_name' => '', 'postcode' => '', 'email' => '', 'phone' => '', 'member_type' => 'visitor', 'active' => 1, 'notes' => ''];
+    $m = $m ?? ['first_name' => '', 'last_name' => '', 'postcode' => '', 'email' => '', 'phone' => '', 'member_type' => 'member', 'active' => 1, 'notes' => '',
+                'emergency_name' => '', 'emergency_phone' => '', 'emergency_note' => ''];
     head($id ? 'Edit ' . $m['first_name'] . ' ' . $m['last_name'] : 'Add a person');
     if ($err) {
         echo '<p class="flash error">' . h($err) . '</p>';
@@ -405,13 +445,19 @@ function page_member(): void
         . '<label>First name (used to sign in) <input name="first_name" value="' . h($m['first_name']) . '" required maxlength="40"></label>'
         . '<label>Last name <input name="last_name" value="' . h($m['last_name']) . '" maxlength="60"></label>'
         . '<label>Postcode (the last 3 characters are used to sign in) <input name="postcode" value="' . h($m['postcode']) . '" required maxlength="10"></label>'
-        . '<label>Email (optional, for confirmations) <input type="email" name="email" value="' . h($m['email']) . '" maxlength="120"></label>'
+        . '<label>Email (optional; without one, the screen won\'t offer an email confirmation) <input type="email" name="email" value="' . h($m['email']) . '" maxlength="120"></label>'
         . '<label>Phone (optional) <input name="phone" value="' . h($m['phone']) . '" maxlength="30"></label>'
         . '<label>Type <select name="member_type">';
-    foreach (['visitor' => 'Visitor', 'member' => 'Member', 'volunteer' => 'Volunteer'] as $k => $v) {
+    foreach (['member' => 'Member', 'volunteer' => 'Volunteer', 'visitor' => 'Visitor'] as $k => $v) {
         echo '<option value="' . $k . '"' . ($m['member_type'] === $k ? ' selected' : '') . '>' . $v . '</option>';
     }
     echo '</select></label>'
+        . '<fieldset><legend>In an emergency</legend>'
+        . '<label>Emergency contact name <input name="emergency_name" value="' . h($m['emergency_name']) . '" maxlength="80" placeholder="For example: Sue Le Page (wife)"></label>'
+        . '<label>Emergency contact phone <input name="emergency_phone" value="' . h($m['emergency_phone']) . '" maxlength="30"></label>'
+        . '<label>Emergency note (medical conditions or anything a first aider should know) <textarea name="emergency_note" rows="2" maxlength="500">'
+        . h($m['emergency_note']) . '</textarea></label>'
+        . '<p class="muted">Only admins see these, on the Who\'s here page when someone is signed in.</p></fieldset>'
         . '<label class="inline"><input type="checkbox" name="active" value="1"' . ($m['active'] ? ' checked' : '') . '> Can sign in</label>'
         . '<label>Notes (only admins see these) <textarea name="notes" rows="3" maxlength="1000">' . h($m['notes']) . '</textarea></label>'
         . '<button class="btn primary">Save</button> <a class="btn" href="./?p=members">Cancel</a></form>';
@@ -432,6 +478,9 @@ function page_import(): void
         $cEmail = $col(['email', 'email address', 'e-mail']);
         $cPhone = $col(['phone', 'telephone', 'mobile']);
         $cType = $col(['type', 'member_type', 'member type']);
+        $cEName = $col(['emergency name', 'emergency contact', 'emergency contact name', 'emergency_name', 'next of kin']);
+        $cEPhone = $col(['emergency phone', 'emergency number', 'emergency contact phone', 'emergency contact number', 'emergency_phone', 'next of kin phone']);
+        $cENote = $col(['emergency note', 'emergency_note', 'medical', 'medical notes']);
         $result = ['added' => 0, 'skipped' => []];
         if ($cFirst === null || $cPc === null) {
             $result['skipped'][] = 'The first row must have column names, including "first name" and "postcode".';
@@ -440,7 +489,9 @@ function page_import(): void
             foreach (db()->query('SELECT first_name, postcode FROM members') as $e) {
                 $existing[norm_name($e['first_name']) . '|' . clean_postcode($e['postcode'])] = true;
             }
-            $ins = db()->prepare('INSERT INTO members (first_name, last_name, postcode, email, phone, member_type, created_at) VALUES (?,?,?,?,?,?,?)');
+            $ins = db()->prepare('INSERT INTO members (first_name, last_name, postcode, email, phone, member_type, created_at,
+                                  emergency_name, emergency_phone, emergency_note) VALUES (?,?,?,?,?,?,?,?,?,?)');
+            $cell = fn(array $row, ?int $c, int $max) => $c === null ? '' : mb_substr(trim((string)($row[$c] ?? '')), 0, $max);
             $line = 1;
             db()->beginTransaction();
             while (($row = fgetcsv($fh, null, ',', '"', '\\')) !== false) {
@@ -463,7 +514,7 @@ function page_import(): void
                 $type = strtolower(trim($cType !== null ? ($row[$cType] ?? '') : ''));
                 $ins->execute([$first, trim($cLast !== null ? ($row[$cLast] ?? '') : ''), $pc, valid_email($email) ? $email : '',
                     trim($cPhone !== null ? ($row[$cPhone] ?? '') : ''), in_array($type, ['member', 'volunteer'], true) ? $type : ($type === '' ? 'member' : 'visitor'),
-                    date('Y-m-d H:i:s')]);
+                    date('Y-m-d H:i:s'), $cell($row, $cEName, 80), $cell($row, $cEPhone, 30), $cell($row, $cENote, 500)]);
                 $existing[$key] = true;
                 $result['added']++;
             }
@@ -484,7 +535,7 @@ function page_import(): void
     }
     echo '<p>Save the spreadsheet as a <b>CSV</b> file. The first row must hold the column names. Recognised columns: '
         . '<code>first name</code>, <code>last name</code>, <code>postcode</code>, <code>email</code>, <code>phone</code>, <code>type</code> '
-        . '(member, visitor or volunteer). Only first name and postcode are required. People already on the list (same first name and postcode) are skipped.</p>'
+        . '(member, visitor or volunteer), <code>emergency name</code>, <code>emergency phone</code>, <code>emergency note</code>. Only first name and postcode are required. People already on the list (same first name and postcode) are skipped.</p>'
         . '<form method="post" enctype="multipart/form-data" class="card narrow">' . csrf_field()
         . '<label>CSV file <input type="file" name="csv" accept=".csv,text/csv" required></label>'
         . '<button class="btn primary">Import</button> <a class="btn" href="./?p=members">Back</a></form>';
@@ -674,7 +725,10 @@ function page_signins(): void
             flash('Sign-in deleted.');
         } elseif ($act === 'clear_demo') {
             $n = db()->exec('DELETE FROM signins WHERE demo = 1');
-            flash("Deleted $n demo sign-ins.");
+            // Visitors who added themselves at the screen in demo mode, and never signed in for real.
+            $v = db()->exec("DELETE FROM members WHERE source = 'kiosk-demo'
+                             AND id NOT IN (SELECT member_id FROM signins WHERE member_id IS NOT NULL)");
+            flash("Deleted $n demo sign-ins" . ($v ? " and $v visitors added in demo mode" : '') . '.');
         }
         redirect('signins', array_filter(['from' => $_POST['from'] ?? '', 'to' => $_POST['to'] ?? '', 'demo' => $_POST['demo'] ?? '']));
     }
@@ -687,8 +741,8 @@ function page_signins(): void
 
     if (($_GET['csv'] ?? '') === '1') {
         csv_out('sign-ins ' . $from . ' to ' . $to . '.csv',
-            ['Date', 'Time', 'Name', 'Session', 'Food', 'Agreed to health and safety', 'Email'],
-            array_map(fn($r) => [$r['signin_date'], $r['signin_time'], $r['member_name'], $r['session_name'], $r['food_choice'],
+            ['Date', 'Signed in', 'Signed out', 'Name', 'Type', 'Session', 'Food', 'Agreed to health and safety', 'Email'],
+            array_map(fn($r) => [$r['signin_date'], $r['signin_time'], $r['signout_time'], $r['member_name'], type_label($r['person_type']), $r['session_name'], $r['food_choice'],
                 $r['agreed_hs'] ? 'Yes' : 'No', $r['email_requested'] ? $r['email_status'] : ''], $rows));
     }
 
@@ -703,10 +757,11 @@ function page_signins(): void
         echo '<form method="post" class="inline-form">' . csrf_field() . '<input type="hidden" name="action" value="clear_demo">'
             . '<span class="muted">' . $demoCount . ' demo sign-ins stored. </span><button class="btn small danger" data-confirm="Delete all demo sign-ins?">Delete demo sign-ins</button></form>';
     }
-    echo '<p>' . count($rows) . ' sign-ins</p><table><thead><tr><th>Date</th><th>Time</th><th>Name</th><th>Session</th><th>Food</th><th>H&amp;S</th><th>Email</th><th></th></tr></thead><tbody>';
+    echo '<p>' . count($rows) . ' sign-ins</p><table><thead><tr><th>Date</th><th>In</th><th>Out</th><th>Name</th><th>Type</th><th>Session</th><th>Food</th><th>H&amp;S</th><th>Email</th><th></th></tr></thead><tbody>';
     foreach ($rows as $r) {
         echo '<tr><td>' . h(date('D j M Y', strtotime($r['signin_date']))) . '</td><td>' . h(substr($r['signin_time'], 0, 5)) . '</td><td>'
-            . h($r['member_name']) . '</td><td>' . h($r['session_name']) . '</td><td>' . h($r['food_choice'] ?: '–') . '</td><td>'
+            . h($r['signout_time'] === '' ? '–' : substr($r['signout_time'], 0, 5)) . '</td><td>'
+            . h($r['member_name']) . '</td><td>' . h(type_label($r['person_type'])) . '</td><td>' . h($r['session_name']) . '</td><td>' . h($r['food_choice'] ?: '–') . '</td><td>'
             . ($r['agreed_hs'] ? 'Agreed' : '–') . '</td><td>' . h($r['email_requested'] ? $r['email_status'] : '–') . '</td><td class="actions">'
             . '<form method="post">' . csrf_field() . '<input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="' . (int)$r['id'] . '">'
             . '<input type="hidden" name="from" value="' . h($from) . '"><input type="hidden" name="to" value="' . h($to) . '"><input type="hidden" name="demo" value="' . $demo . '">'
@@ -746,6 +801,7 @@ function page_settings(): void
             set_setting('site_name', mb_substr(trim($_POST['site_name'] ?? ''), 0, 60) ?: "Men's Shed Guernsey");
             set_setting('reset_seconds', (string)max(3, min(60, (int)($_POST['reset_seconds'] ?? 10))));
             set_setting('osk', !empty($_POST['osk']) ? '1' : '0');
+            set_setting('any_time', !empty($_POST['any_time']) ? '1' : '0');
             flash('Saved.');
         } elseif ($act === 'demo') {
             set_setting('demo_mode', !empty($_POST['demo_mode']) ? '1' : '0');
@@ -798,6 +854,9 @@ function page_settings(): void
         . '<label>Seconds before the “Thank you” screen clears <input type="number" class="short" min="3" max="60" name="reset_seconds" value="' . h(setting('reset_seconds')) . '"></label>'
         . '<label class="inline"><input type="checkbox" name="osk" value="1"' . (setting('osk') !== '0' ? ' checked' : '') . '> '
         . 'Show the on-screen keyboard on the sign-in screen (and on admin pages opened from it)</label>'
+        . '<label class="inline"><input type="checkbox" name="any_time" value="1"' . (setting('any_time', '1') === '1' ? ' checked' : '') . '> '
+        . 'Let people sign in at any time. Outside the session times (and extra sessions), sign-ins are recorded as “' . OUTSIDE_SESSION . '”. '
+        . 'Signing out always works.</label>'
         . '<button class="btn primary">Save</button></form></section>';
 
     echo '<section class="card"><h2>Health and safety statement</h2><p class="muted">Everyone must tick to agree to this when they sign in. Keep it short.</p>'
@@ -967,4 +1026,137 @@ function last_session_date(array $s): string
         }
     }
     return $now->format('Y-m-d');
+}
+
+// ---------- who's here (in the building now) ----------
+
+function page_here(): void
+{
+    if (is_post()) {
+        $act = $_POST['action'] ?? '';
+        $by = $_SESSION['admin_name'] ?? 'admin';
+        if ($act === 'signout') {
+            db()->prepare("UPDATE signins SET signout_time = ?, signout_by = ? WHERE id = ? AND signout_time = ''")
+                ->execute([date('H:i:s'), $by, (int)($_POST['id'] ?? 0)]);
+            flash('Signed out.');
+        } elseif ($act === 'signout_all') {
+            $q = db()->prepare("UPDATE signins SET signout_time = ?, signout_by = ? WHERE signin_date = ? AND signout_time = ''");
+            $q->execute([date('H:i:s'), $by, date('Y-m-d')]);
+            flash('Signed out ' . $q->rowCount() . ' ' . ($q->rowCount() === 1 ? 'person' : 'people') . '.');
+        } else {
+            extra_session_action($act);
+        }
+        redirect('here');
+    }
+    $rows = db()->query("SELECT s.*, m.phone, m.emergency_name, m.emergency_phone, m.emergency_note, m.member_type
+                         FROM signins s LEFT JOIN members m ON m.id = s.member_id
+                         WHERE s.signin_date = " . db()->quote(date('Y-m-d')) . " AND s.signout_time = ''"
+                         . (setting('demo_mode') === '1' ? '' : ' AND s.demo = 0') . ' ORDER BY s.member_name')->fetchAll();
+    head("Who's here");
+    $types = [];
+    foreach ($rows as $r) {
+        $t = type_label($r['person_type'] ?: (string)$r['member_type']);
+        $types[$t] = ($types[$t] ?? 0) + 1;
+    }
+    $parts = [];
+    foreach ($types as $t => $n) {
+        $parts[] = $n . ' ' . strtolower($t) . ($n === 1 ? '' : 's');
+    }
+    echo '<p class="here-count"><b>' . count($rows) . '</b> ' . (count($rows) === 1 ? 'person' : 'people')
+        . ' signed in and not yet signed out' . ($parts ? ' (' . h(implode(', ', $parts)) . ')' : '') . '. <span class="muted">At ' . date('H:i') . '.</span></p>';
+    echo '<div class="buttons no-print"><button type="button" class="btn" id="show-all-contacts">Show all emergency contacts</button>'
+        . '<button type="button" class="btn" data-print>Print this list</button>'
+        . '<a class="btn" href="./?p=here">Refresh</a></div>';
+    if (!$rows) {
+        echo '<p class="muted">Nobody is signed in at the moment.</p>';
+    } else {
+        echo '<table class="here"><thead><tr><th>Name</th><th>Type</th><th>Signed in</th><th>Session</th><th class="no-print"></th></tr></thead><tbody>';
+        foreach ($rows as $r) {
+            $id = (int)$r['id'];
+            $type = $r['person_type'] ?: (string)$r['member_type'];
+            echo '<tr><td><b>' . h($r['member_name']) . '</b>' . ($r['demo'] ? ' <span class="tag">demo</span>' : '') . '</td>'
+                . '<td><span class="type type-' . h($type) . '">' . h(type_label($type)) . '</span></td>'
+                . '<td>' . h(substr($r['signin_time'], 0, 5)) . '</td><td>' . h($r['session_name']) . '</td>'
+                . '<td class="actions no-print"><button type="button" class="btn small" data-reveal="ec-' . $id . '" aria-expanded="false">Emergency contact</button> '
+                . '<form method="post">' . csrf_field() . '<input type="hidden" name="action" value="signout"><input type="hidden" name="id" value="' . $id . '">'
+                . '<button class="btn small">Sign out</button></form></td></tr>';
+            $ec = [];
+            if ($r['emergency_name'] !== null && ($r['emergency_name'] !== '' || $r['emergency_phone'] !== '')) {
+                $ec[] = 'Emergency contact: <b>' . h($r['emergency_name'] ?: '(no name)') . '</b>'
+                    . ($r['emergency_phone'] !== '' ? ', <a href="tel:' . h(preg_replace('/[^0-9+]/', '', $r['emergency_phone'])) . '"><b>' . h($r['emergency_phone']) . '</b></a>' : ', no phone number');
+            } else {
+                $ec[] = '<span class="error-text">No emergency contact recorded.</span>';
+            }
+            if (!empty($r['emergency_note'])) {
+                $ec[] = 'Note: ' . h($r['emergency_note']);
+            }
+            if (!empty($r['phone'])) {
+                $ec[] = 'Their own phone: ' . h($r['phone']);
+            }
+            echo '<tr class="ec" id="ec-' . $id . '" hidden><td colspan="5">' . implode('<br>', $ec) . '</td></tr>';
+        }
+        echo '</tbody></table>';
+        echo '<form method="post" class="no-print" style="margin-top:14px">' . csrf_field() . '<input type="hidden" name="action" value="signout_all">'
+            . '<button class="btn danger" data-confirm="Sign out everyone who is still signed in today?">Sign everyone out</button> '
+            . '<span class="muted">For the end of the day, if people forgot to sign out.</span></form>';
+    }
+
+    // Signed out today
+    $out = db()->prepare("SELECT * FROM signins WHERE signin_date = ? AND signout_time <> ''"
+                         . (setting('demo_mode') === '1' ? '' : ' AND demo = 0') . ' ORDER BY signout_time DESC');
+    $out->execute([date('Y-m-d')]);
+    $out = $out->fetchAll();
+    if ($out) {
+        echo '<h2>Signed out today</h2><table><thead><tr><th>Name</th><th>In</th><th>Out</th><th>Signed out by</th></tr></thead><tbody>';
+        foreach ($out as $r) {
+            echo '<tr><td>' . h($r['member_name']) . ($r['demo'] ? ' <span class="tag">demo</span>' : '') . '</td><td>' . h(substr($r['signin_time'], 0, 5)) . '</td><td>'
+                . h(substr($r['signout_time'], 0, 5)) . '</td><td>' . h($r['signout_by'] === 'self' ? 'themselves' : $r['signout_by']) . '</td></tr>';
+        }
+        echo '</tbody></table>';
+    }
+    echo '<div class="no-print">';
+    extra_session_card();
+    echo '</div>';
+    foot();
+}
+
+/** Start or end an extra (unscheduled) session. */
+function extra_session_action(string $act): void
+{
+    $by = $_SESSION['admin_name'] ?? 'admin';
+    if ($act === 'extra_start') {
+        if (running_extra_session()) {
+            flash('An extra session is already running.', 'error');
+            return;
+        }
+        $name = mb_substr(trim($_POST['name'] ?? ''), 0, 60) ?: 'Extra session';
+        db()->prepare('INSERT INTO extra_sessions (name, started_at, started_by) VALUES (?, ?, ?)')
+            ->execute([$name, date('Y-m-d H:i:s'), $by]);
+        flash('"' . $name . '" has started. People can sign in on the screen until you end it.');
+    } elseif ($act === 'extra_end') {
+        $x = running_extra_session();
+        if ($x) {
+            db()->prepare("UPDATE extra_sessions SET ended_at = ?, ended_by = ? WHERE id = ?")->execute([date('Y-m-d H:i:s'), $by, $x['id']]);
+            flash('"' . $x['name'] . '" has ended. People still signed in stay on the Who\'s here list until they sign out.');
+        }
+    }
+}
+
+function extra_session_card(): void
+{
+    $x = running_extra_session();
+    $cur = current_session();
+    echo '<div class="card narrow"><h2>Extra session</h2>';
+    if ($x) {
+        echo '<p><b>' . h($x['name']) . '</b> has been running since ' . h(date('H:i \o\n l j F', strtotime($x['started_at'])))
+            . ' (started by ' . h($x['started_by']) . ').</p><form method="post">' . csrf_field()
+            . '<input type="hidden" name="action" value="extra_end"><button class="btn primary">End this session</button></form>';
+    } else {
+        echo '<p class="muted">For when the Shed is open outside the normal session times. Sign-ins are recorded against this session until you end it.'
+            . ($cur ? ' (A scheduled session, ' . h($cur['name']) . ', is on now, so sign-ins go to that until it closes.)' : '')
+            . (setting('any_time', '1') === '1' ? ' Without one, people can still sign in; they are recorded as "' . OUTSIDE_SESSION . '".' : '')
+            . '</p><form method="post" class="row">' . csrf_field() . '<input type="hidden" name="action" value="extra_start">'
+            . '<label>Name <input name="name" value="Extra session" maxlength="60"></label><button class="btn primary">Start an extra session</button></form>';
+    }
+    echo '</div>';
 }

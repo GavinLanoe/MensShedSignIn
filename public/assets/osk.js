@@ -20,6 +20,7 @@
       ['{abc}', ',', '.', '<', '>', '[', ']', '\\', '|', '{bksp}'],
     ],
     numeric: [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9'], ['-', '0', '{bksp}']],
+    phone: [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9'], ['+', '0', '{bksp}']],
   };
   var LABELS = { '{shift}': '⇧ Shift', '{bksp}': '⌫', '{sym}': '?123', '{abc}': 'ABC', '{space}': 'Space', '{hide}': 'Hide ⌄', '{dotcom}': '.com' };
 
@@ -85,10 +86,12 @@
   }
   function render() {
     if (!target) return;
-    var numeric = (target.getAttribute('type') || '') === 'number';
+    var phone = target.hasAttribute('data-osk-phone');
+    var numeric = phone || (target.getAttribute('type') || '') === 'number';
     var email = (target.getAttribute('type') || '') === 'email';
-    var rows = (numeric ? LAYOUTS.numeric : LAYOUTS[layer]).map(function (r) { return r.slice(); });
-    if (numeric) rows.push(['{hide}', '{enter}']);
+    var rows = (phone ? LAYOUTS.phone : numeric ? LAYOUTS.numeric : LAYOUTS[layer]).map(function (r) { return r.slice(); });
+    if (phone) rows.push(['{space}', '{hide}', '{enter}']);
+    else if (numeric) rows.push(['{hide}', '{enter}']);
     else rows.push(email
       ? [layer === 'letters' ? '{sym}' : '{abc}', '@', '{space}', '.', '{dotcom}', '{enter}', '{hide}']
       : [layer === 'letters' ? '{sym}' : '{abc}', ',', '{space}', '.', '{enter}', '{hide}']);
@@ -183,8 +186,10 @@
   }
 
   // Keep the text box focused while keys are pressed.
+  var lastKey = 0;
   kb.addEventListener('pointerdown', function (e) {
     e.preventDefault();
+    lastKey = Date.now();
     var b = e.target.closest('.osk-key');
     if (!b) return;
     b.classList.add('down');
@@ -200,6 +205,11 @@
     });
   });
   kb.addEventListener('mousedown', function (e) { e.preventDefault(); });
+  // On a touch screen the tap that presses Hide or Enter also sends a click when the finger lifts. If the keyboard has
+  // gone by then (or the screen has changed), that click would land on whatever is underneath, so ignore it.
+  document.addEventListener('click', function (e) {
+    if (Date.now() - lastKey < 500 && !kb.contains(e.target)) { lastKey = 0; e.preventDefault(); e.stopPropagation(); }
+  }, true);
 
   document.addEventListener('focusin', function (e) {
     var el = e.target;

@@ -60,6 +60,7 @@ switch ($page) {
         }
         header('Location: ' . ($fromKiosk ? '../' : './'));
         exit;
+    case 'here':        page_here(); break;
     case 'members':     page_members(); break;
     case 'member':      page_member(); break;
     case 'import':      page_import(); break;

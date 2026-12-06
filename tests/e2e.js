@@ -1,4 +1,4 @@
-// End-to-end test: kiosk sign-in, emails, closed/demo modes, admin pages, reports.
+// End-to-end test: kiosk sign-in and sign-out, new visitors, emails, closed/any-time/extra/demo modes, admin pages, reports.
 // Run:  node tests/e2e.js   (needs PHP 8.1+ with pdo_sqlite, and Playwright with Chromium)
 const { chromium } = require('playwright');
 const { spawn, execFileSync } = require('child_process');
@@ -61,7 +61,7 @@ const smtp = net.createServer((sock) => {
     const today = Number(php('-r', "echo date('N');"));
     sql("UPDATE sessions SET weekday = ?, start_time = '00:00', end_time = '23:59' WHERE name LIKE 'Saturday%'", [today]);
     sql("UPDATE sessions SET weekday = ? WHERE name LIKE 'Wednesday%'", [today % 7 + 1]);
-    check(sql('SELECT COUNT(*) n FROM members')[0].n === 10, '10 test visitors are pre-loaded');
+    check(sql('SELECT COUNT(*) n FROM members')[0].n === 10, '10 test people are pre-loaded');
     const starters = sql("SELECT username FROM admins WHERE starter_password = 1 AND must_change_password = 0 ORDER BY id").map((r) => r.username).join(',');
     check(starters === 'chair,secretary,treasurer,shedmanager', 'four starter admins on the shared password: ' + starters);
     const gavinId = sql("SELECT id FROM admins WHERE username = 'gavin'")[0].id;
@@ -69,15 +69,24 @@ const smtp = net.createServer((sock) => {
     browser = await chromium.launch();
     const kiosk = await browser.newPage({ viewport: { width: 1024, height: 768 } });
     const shot = async (name) => { if (SHOTS) await kiosk.screenshot({ path: path.join(SHOTS, name + '.png') }); };
+    const kerr = new Set();
+    kiosk.on('pageerror', (e) => kerr.add(e.message));
+    const home = async (p = kiosk) => p.waitForSelector('#s-home:not([hidden])');
+    const choose = async (mode, p = kiosk) => { await p.click(`#s-home [data-mode="${mode}"]`); await p.waitForSelector('#s-login:not([hidden])'); };
+    const errorText = async (p = kiosk) => { await p.waitForFunction(() => document.getElementById('login-error').textContent.length > 0); return p.textContent('#login-error'); };
     await kiosk.goto(BASE + '/');
-    await kiosk.waitForSelector('#s-login:not([hidden])');
-    check(await kiosk.isVisible('#s-login'), 'kiosk shows the sign-in form while a session is open');
-    await shot('1-sign-in');
+    await home();
+    check(await kiosk.isVisible('[data-mode=member]') && await kiosk.isVisible('[data-mode=visitor]') && await kiosk.isVisible('[data-mode=signout]'),
+      'start screen has Member, Visitor and Sign out buttons');
+    check((await kiosk.textContent('#session-name')).includes('Saturday'), 'start screen names the session that is on');
+    await shot('1-start');
+    await choose('member');
+    check((await kiosk.textContent('#login-title')) === 'Member sign in', 'Member opens the member sign-in form');
 
     // Unknown person
     await kiosk.fill('#first', 'Nobody'); await kiosk.fill('#pc', '9zz'); await kiosk.click('#f-login button');
-    await kiosk.waitForFunction(() => document.getElementById('login-error').textContent.length > 0);
-    check((await kiosk.textContent('#login-error')).includes("couldn't find"), 'unknown person gets a helpful message');
+    const unknown = await errorText();
+    check(unknown.includes("couldn't find") && unknown.includes('Visitor'), 'unknown member gets a helpful message pointing to Visitor');
 
     // Dave: food, health and safety, email
     await kiosk.fill('#first', ' dave '); await kiosk.fill('#pc', '2ab'); await kiosk.click('#f-login button');
@@ -105,45 +114,113 @@ const smtp = net.createServer((sock) => {
 
     // Dave again: already signed in
     await kiosk.click('#s-done [data-cancel]');
+    await home();
+    check(true, 'Done goes back to the start screen');
+    await choose('member');
     await kiosk.fill('#first', 'Dave'); await kiosk.fill('#pc', '2AB'); await kiosk.click('#f-login button');
     await kiosk.waitForSelector('#s-done:not([hidden])');
     check((await kiosk.textContent('#done-title')).includes('already'), 'signing in twice says "already signed in"');
     check(sql('SELECT COUNT(*) n FROM signins')[0].n === 1, 'only one sign-in stored for Dave');
 
-    // Mike: no email on file, no food, types an address
+    // Mike: no email on file, so no email offer
     await kiosk.click('#s-done [data-cancel]');
+    await choose('member');
     await kiosk.fill('#first', 'mike'); await kiosk.fill('#pc', 'gy4 6jn'.slice(-3)); await kiosk.click('#f-login button');
     await kiosk.waitForSelector('#s-food:not([hidden])');
     await kiosk.click('.choice.none');
-    await kiosk.click('#want-email');
-    check(await kiosk.isVisible('#email-address'), 'someone with no email on file can type one');
-    await kiosk.fill('#email-address', 'mike@example.com');
+    await kiosk.waitForSelector('#s-hs:not([hidden])');
+    check(!(await kiosk.isVisible('#email-block')), 'someone with no email address on file is not offered an email');
     await kiosk.click('#agree'); await kiosk.click('#confirm');
     await kiosk.waitForSelector('#s-done:not([hidden])');
-    await new Promise((r) => setTimeout(r, 400));
-    check(mails.some((m) => m.to[0] === 'mike@example.com'), 'confirmation sent to the typed address');
-    check(sql("SELECT food_choice FROM signins WHERE member_name LIKE 'Mike%'")[0].food_choice === '', 'Mike chose no food');
+    check(sql("SELECT food_choice, person_type FROM signins WHERE member_name LIKE 'Mike%'")[0].food_choice === '', 'Mike chose no food');
+    check(sql("SELECT person_type FROM signins WHERE member_name LIKE 'Mike%'")[0].person_type === 'member', 'sign-ins record Member or Visitor');
 
-    // Closed outside the session window
+    // A new visitor: not on the list, so the screen asks for a few more details and adds them.
+    await kiosk.click('#s-done [data-cancel]');
+    await choose('visitor');
+    await kiosk.fill('#first', 'nora'); await kiosk.fill('#pc', '7xy'); await kiosk.click('#f-login button');
+    await kiosk.waitForSelector('#s-new:not([hidden])');
+    check((await kiosk.textContent('#s-new h1')).includes('Nora'), 'a new visitor is welcomed and asked for more details');
+    await kiosk.click('#f-new button');
+    check((await kiosk.textContent('#new-error')).includes('surname'), 'a new visitor must give a surname');
+    await kiosk.fill('#last', 'le page'); await kiosk.fill('#ename', 'bob le page'); await kiosk.fill('#ephone', 'call him');
+    await kiosk.click('#f-new button');
+    await kiosk.waitForFunction(() => document.getElementById('new-error').textContent.includes('phone'));
+    check(true, 'a nonsense emergency phone number is refused');
+    await kiosk.fill('#ephone', '07781 123456');
+    await shot('5-new-visitor');
+    await kiosk.click('#f-new button');
+    await kiosk.waitForSelector('#s-food:not([hidden])');
+    await kiosk.click('.choice.none');
+    check(!(await kiosk.isVisible('#email-block')), 'new visitors are not offered an email');
+    await kiosk.click('#agree'); await kiosk.click('#confirm');
+    await kiosk.waitForSelector('#s-done:not([hidden])');
+    const nora = sql("SELECT * FROM members WHERE first_name = 'Nora'");
+    check(nora.length === 1 && nora[0].last_name === 'Le Page' && nora[0].member_type === 'visitor' && nora[0].postcode === '7XY'
+      && nora[0].emergency_name === 'Bob Le Page' && nora[0].emergency_phone === '07781 123456' && nora[0].source === 'kiosk',
+      'the new visitor is added to the list with their emergency contact');
+    check(sql("SELECT person_type FROM signins WHERE member_name = 'Nora Le Page'")[0].person_type === 'visitor', 'and signed in as a visitor');
+
+    // Signing out
+    await kiosk.click('#s-done [data-cancel]');
+    await choose('signout');
+    check((await kiosk.textContent('#login-go')) === 'Sign out', 'Sign out asks for the same details');
+    await kiosk.fill('#first', 'Nora'); await kiosk.fill('#pc', '7XY'); await kiosk.click('#f-login button');
+    await kiosk.waitForSelector('#s-done:not([hidden])');
+    check((await kiosk.textContent('#done-title')).includes('Goodbye, Nora'), 'Nora signs out');
+    await shot('6-signed-out');
+    check(sql("SELECT signout_time, signout_by FROM signins WHERE member_name = 'Nora Le Page'")[0].signout_by === 'self', 'the sign-out time is stored');
+    await kiosk.click('#s-done [data-cancel]');
+    await choose('signout');
+    await kiosk.fill('#first', 'Nora'); await kiosk.fill('#pc', '7XY'); await kiosk.click('#f-login button');
+    check((await errorText()).includes('not signed in'), 'signing out twice says you are not signed in');
+    // Nora comes back: found straight away this time
+    await kiosk.click('#s-login [data-cancel]');
+    await choose('visitor');
+    await kiosk.fill('#first', 'Nora'); await kiosk.fill('#pc', '7XY'); await kiosk.click('#f-login button');
+    await kiosk.waitForSelector('#s-food:not([hidden])');
+    check(true, 'a returning visitor is found without asking for details again');
+    await kiosk.click('.choice.none'); await kiosk.click('#agree'); await kiosk.click('#confirm');
+    await kiosk.waitForSelector('#s-done:not([hidden])');
+    await kiosk.click('#s-done [data-cancel]');
+
+    // Outside session times: closed if "any time" is switched off, open (no session) if on.
     sql("UPDATE sessions SET start_time = '00:00', end_time = '00:01'");
+    sql("UPDATE settings SET value = '0' WHERE key = 'any_time'");
     await kiosk.reload();
-    await kiosk.waitForSelector('#s-closed:not([hidden])');
-    check((await kiosk.textContent('#closed-next')).includes('next session'), 'kiosk is closed outside the window and names the next session');
-    await shot('5-closed');
+    await home();
+    check(await kiosk.isVisible('#home-closed') && !(await kiosk.isVisible('#home-open')), 'with "any time" off, sign-in is closed outside the session times');
+    check((await kiosk.textContent('#closed-next')).includes('next session'), 'and the screen names the next session');
+    check(await kiosk.isVisible('[data-mode=signout]'), 'signing out still works while sign-in is closed');
+    await shot('7-closed');
     const r = await kiosk.evaluate(() => fetch('api.php?action=lookup', { method: 'POST', body: JSON.stringify({ first_name: 'Dave', postcode: '2AB' }) }).then((x) => x.json()));
     check(r.error === 'closed', 'the server also refuses sign-ins when closed');
+    sql("UPDATE settings SET value = '1' WHERE key = 'any_time'");
+    await kiosk.reload();
+    await home();
+    check(await kiosk.isVisible('#home-open'), 'with "any time" on (the default), people can sign in outside the session times');
+    await choose('member');
+    await kiosk.fill('#first', 'John'); await kiosk.fill('#pc', '8LS'); await kiosk.click('#f-login button');
+    await kiosk.waitForSelector('#s-hs:not([hidden])');
+    check(true, 'no food is offered outside a session');
+    await kiosk.click('#agree'); await kiosk.click('#confirm');
+    await kiosk.waitForSelector('#s-done:not([hidden])');
+    check(sql("SELECT session_name FROM signins WHERE member_name = 'John Mahy'")[0].session_name === 'Outside session times', 'recorded as "Outside session times"');
+    await kiosk.click('#s-done [data-cancel]');
 
     // Demo mode
     sql("UPDATE settings SET value = '1' WHERE key = 'demo_mode'");
     await kiosk.reload();
-    await kiosk.waitForSelector('#s-login:not([hidden])');
+    await home();
     check(await kiosk.isVisible('#demo-banner'), 'demo mode opens the screen and shows a banner');
+    await choose('member');
     await kiosk.fill('#first', 'Dave'); await kiosk.fill('#pc', '2AB'); await kiosk.click('#f-login button');
     await kiosk.waitForSelector('#s-food:not([hidden])');
     await kiosk.click('text=Bacon in bread'); await kiosk.click('#agree'); await kiosk.click('#confirm');
     await kiosk.waitForSelector('#s-done:not([hidden])');
     check(sql('SELECT COUNT(*) n FROM signins WHERE demo = 1')[0].n === 1, 'demo sign-ins are stored separately');
     sql("UPDATE settings SET value = '0' WHERE key = 'demo_mode'");
+    check(kerr.size === 0, 'no JavaScript errors on the sign-in screen ' + [...kerr].join(' '));
 
     // Admin
     const admin = await browser.newPage({ viewport: { width: 1280, height: 900 } });
@@ -156,7 +233,7 @@ const smtp = net.createServer((sock) => {
     await admin.fill('input[name=username]', 'gavin'); await admin.fill('input[name=password]', process.env.ADMIN_PASSWORD);
     await admin.click('button.primary');
     check((await admin.textContent('h1')).startsWith('Today'), 'admin can sign in');
-    for (const p of ['dashboard', 'members', 'member', 'import', 'sessions', 'session&id=2', 'signins', 'reports', 'reports&group=month&from=2026-01-01', 'reports&group=day', 'schedules', 'settings', 'admins']) {
+    for (const p of ['dashboard', 'here', 'members', 'members&type=visitor', 'member', 'import', 'sessions', 'session&id=2', 'signins', 'reports', 'reports&group=month&from=2026-01-01', 'reports&group=day', 'schedules', 'settings', 'admins']) {
       await admin.goto(BASE + '/admin/?p=' + p);
       const html = await admin.content();
       check(!/(Fatal error|Warning:|Notice:|Deprecated:|Uncaught)/.test(html), 'admin page loads cleanly: ' + p);
@@ -165,20 +242,27 @@ const smtp = net.createServer((sock) => {
     await admin.goto(BASE + '/admin/?p=member');
     await admin.fill('input[name=first_name]', 'Gordon'); await admin.fill('input[name=last_name]', 'Le Tissier');
     await admin.fill('input[name=postcode]', 'gy10ab');
+    await admin.fill('input[name=emergency_name]', 'Pat Le Tissier (wife)'); await admin.fill('input[name=emergency_phone]', '07781 999888');
+    await admin.fill('textarea[name=emergency_note]', 'Asthma: inhaler in his car');
     await admin.click('button.primary');
-    check(sql("SELECT postcode FROM members WHERE first_name = 'Gordon'")[0].postcode === 'GY1 0AB', 'admin can add a person (postcode tidied)');
+    const gordon = sql("SELECT * FROM members WHERE first_name = 'Gordon'")[0];
+    check(gordon.postcode === 'GY1 0AB' && gordon.member_type === 'member', 'admin can add a person (a member by default, postcode tidied)');
+    check(gordon.emergency_name === 'Pat Le Tissier (wife)' && gordon.emergency_phone === '07781 999888' && gordon.emergency_note.includes('inhaler'),
+      'admin can record an emergency contact name, phone and note');
     // CSV import
     const csv = path.join(tmp, 'import.csv');
-    fs.writeFileSync(csv, 'First Name,Surname,Postcode,Email\nRay,Ozanne,GY2 5RT,ray@example.com\nDave,Le Page,GY1 2AB,\n,,,\n');
+    fs.writeFileSync(csv, 'First Name,Surname,Postcode,Email,Emergency contact,Emergency phone\nRay,Ozanne,GY2 5RT,ray@example.com,Liz Ozanne,07781 555444\nDave,Le Page,GY1 2AB,,,\n,,,,,\n');
     await admin.goto(BASE + '/admin/?p=import');
     await admin.setInputFiles('input[type=file]', csv);
     await admin.click('button.primary');
     const imp = await admin.textContent('main');
     check(imp.includes('Added 1 person') && imp.includes('already on the list'), 'CSV import adds new people and skips existing ones');
+    check(sql("SELECT emergency_phone FROM members WHERE first_name = 'Ray'")[0].emergency_phone === '07781 555444', 'CSV import reads emergency contacts');
     // Reports
     await admin.goto(BASE + '/admin/?p=reports&group=week');
     const tiles = await admin.$$eval('.tile b', (b) => b.map((x) => x.textContent));
-    check(tiles[0] === '2' && tiles[1] === '2', 'report counts 2 real visits by 2 people (demo excluded): ' + tiles.join(','));
+    check(tiles[0] === '4' && tiles[1] === '4', 'report counts 4 real visits by 4 people (demo excluded, Nora once): ' + tiles.join(','));
+    check((await admin.textContent('.tiles')).includes('3 members, 1 visitor'), 'report splits members and visitors');
     if (SHOTS) await admin.screenshot({ path: path.join(SHOTS, '6-reports.png'), fullPage: true });
     const csvResp = await admin.request.get(BASE + '/admin/?p=reports&group=month&csv=1');
     check((await csvResp.text()).includes('Visits'), 'report downloads as CSV');
@@ -191,7 +275,8 @@ const smtp = net.createServer((sock) => {
     check(sql('SELECT report_admin_ids, report_extra_emails FROM sessions WHERE id = 2')[0].report_extra_emails === 'chair@example.com', 'session report recipients saved (bad address dropped)');
     await admin.click('button:has-text("Preview the last report")');
     const prev = await admin.textContent('pre.preview');
-    check(prev.includes('People signed in: 2') && prev.includes('Dave Le Page') && prev.includes('Bacon on toast: 1'), 'session report preview has numbers, names and food');
+    check(prev.includes('People signed in: 3 (2 members, 1 visitor)') && prev.includes('Dave Le Page') && prev.includes('Nora Le Page (visitor)') && prev.includes('Bacon on toast: 1'),
+      'session report preview has numbers, members and visitors, names and food');
     // Weekly report due now
     sql("UPDATE scheduled_reports SET send_day = ?, send_time = '00:00', report_admin_ids = ? WHERE frequency = 'weekly'", [today, String(gavinId)]);
     mails.length = 0;
@@ -207,6 +292,46 @@ const smtp = net.createServer((sock) => {
     await new Promise((r) => setTimeout(r, 300));
     check(mails.length === n, 'reports are only sent once per session or period');
     check((await admin.textContent('main')).includes('Recently sent'), 'report log is shown');
+    // Who's here: who is still signed in, with emergency contacts behind a button
+    await admin.goto(BASE + '/admin/?p=here');
+    const hereNames = await admin.$$eval('table.here tbody tr:not(.ec) td:first-child', (t) => t.map((x) => x.textContent.trim()));
+    check(hereNames.join('|') === 'Dave Le Page|John Mahy|Mike Robin|Nora Le Page', "Who's here lists everyone not signed out (demo and signed-out people excluded): " + hereNames.join(', '));
+    check((await admin.textContent('.here-count')).includes('3 members, 1 visitor'), "Who's here counts members and visitors");
+    const ecRow = await admin.$('tr.ec:has-text("Diabetic")');
+    check(ecRow && !(await ecRow.isVisible()), 'emergency details are hidden at first');
+    await admin.click('tr:has-text("John Mahy") [data-reveal]');
+    check(await ecRow.isVisible() && (await ecRow.textContent()).includes('Ann Mahy') && (await ecRow.textContent()).includes('07781 000103'),
+      'the Emergency contact button reveals name, phone and note');
+    check((await admin.textContent('tr:has-text("Mike Robin") + tr.ec')).includes('No emergency contact'), 'people without an emergency contact are flagged');
+    await admin.click('#show-all-contacts');
+    check((await admin.$$eval('tr.ec', (r) => r.filter((x) => !x.hidden).length)) === 4, 'one button shows every emergency contact');
+    if (SHOTS) await admin.screenshot({ path: path.join(SHOTS, '10-whos-here.png'), fullPage: true });
+    await admin.click('tr:has-text("Mike Robin") button:has-text("Sign out")');
+    check(!(await admin.textContent('table.here')).includes('Mike Robin') && (await admin.textContent('main')).includes('Signed out today'), 'an admin can sign someone out');
+    check(sql("SELECT signout_by FROM signins WHERE member_name = 'Mike Robin'")[0].signout_by === 'gavin', 'and it records who did');
+
+    // Extra session, started and ended by an admin
+    await admin.fill('input[name=name]', 'Evening workshop');
+    await admin.click('button:has-text("Start an extra session")');
+    check((await admin.textContent('main')).includes('has started'), 'an admin can start an extra session');
+    await kiosk.reload();
+    await home();
+    check((await kiosk.textContent('#session-name')).includes('Evening workshop'), 'the screen shows the extra session');
+    await choose('member');
+    await kiosk.fill('#first', 'Peter'); await kiosk.fill('#pc', '4DX'); await kiosk.click('#f-login button');
+    await kiosk.waitForSelector('#s-hs:not([hidden])');
+    await kiosk.click('#agree'); await kiosk.click('#confirm');
+    await kiosk.waitForSelector('#s-done:not([hidden])');
+    const pete = sql("SELECT session_name, extra_session_id FROM signins WHERE member_name = 'Peter Brehaut'")[0];
+    check(pete.session_name === 'Evening workshop' && pete.extra_session_id === 1, 'sign-ins during it are recorded against the extra session');
+    await admin.goto(BASE + '/admin/?p=here');
+    await admin.click('button:has-text("End this session")');
+    check(sql("SELECT ended_by FROM extra_sessions")[0].ended_by === 'gavin', 'an admin can end the extra session');
+    check((await admin.textContent('table.here')).includes('Peter Brehaut'), 'people stay on the Who\'s here list until they sign out');
+    admin.once('dialog', (d) => d.accept());
+    await admin.click('button:has-text("Sign everyone out")');
+    check(sql("SELECT COUNT(*) n FROM signins WHERE signout_time = '' AND demo = 0")[0].n === 0, '"Sign everyone out" clears the list at the end of the day');
+
     // Web timer address
     const key = sql("SELECT value FROM settings WHERE key = 'cron_key'")[0].value;
     check((await (await admin.request.get(BASE + '/cron.php?key=nope')).status()) === 403, 'timer address needs the secret key');
@@ -222,10 +347,11 @@ const smtp = net.createServer((sock) => {
     const tap = async (k) => tp.tap(`.osk-key[data-k="${k}"]`);
     const typeKeys = async (text) => { for (const ch of text) await tap(ch === ' ' ? '{space}' : ch.toLowerCase()); };
     await tp.goto(BASE + '/');
+    await home(tp);
+    check(!(await tp.isVisible('.osk')), 'keyboard is hidden on the start screen');
+    await tp.tap('[data-mode=member]');
     await tp.waitForSelector('#s-login:not([hidden])');
-    check(!(await tp.isVisible('.osk')), 'keyboard is hidden until a box is tapped');
-    await tp.tap('#first');
-    check(await tp.isVisible('.osk'), 'tapping a text box shows the on-screen keyboard');
+    check(await tp.isVisible('.osk'), 'choosing Member shows the on-screen keyboard, ready for the name');
     check((await tp.getAttribute('#first', 'inputmode')) === 'none', "Windows' own keyboard is told to stay away");
     await typeKeys('davx'); await tap('{bksp}'); await typeKeys('e');
     check((await tp.inputValue('#first')) === 'Dave', 'typing on it works, with a capital first letter and backspace: ' + await tp.inputValue('#first'));
@@ -239,32 +365,44 @@ const smtp = net.createServer((sock) => {
     await tap('{enter}');
     await tp.waitForSelector('#s-food:not([hidden])');
     check(!(await tp.isVisible('.osk')), 'keyboard goes away after signing in');
+    await tp.waitForTimeout(600);
     await tp.tap('.choice.none');
-    await tp.tap('#want-email');
-    await tp.evaluate(() => { window.__p = true; });
-    // Dave has an email on file, so try someone without: start again as Mike.
     await tp.tap('#s-hs [data-cancel]');
-    await tp.tap('#first'); await typeKeys('mike'); await tap('{enter}'); await typeKeys('6jn'); await tap('{enter}');
-    await tp.waitForSelector('#s-food:not([hidden])');
-    await tp.tap('.choice.none');
-    await tp.tap('#want-email');
-    await tp.waitForSelector('#email-address:visible');
-    await tp.tap('#email-address');
-    check(await tp.isVisible('.osk-key[data-k="@"]') && await tp.isVisible('.osk-key[data-k="{dotcom}"]'), 'email boxes get @ and .com keys');
-    await typeKeys('mike'); await tap('@'); await typeKeys('shed'); await tap('{dotcom}');
-    check((await tp.inputValue('#email-address')) === 'mike@shed.com', 'email typed on the keyboard: ' + await tp.inputValue('#email-address'));
-    await tap('{sym}');
-    check(await tp.isVisible('.osk-key[data-k="£"]'), '?123 shows numbers and symbols');
+    // A new visitor's emergency phone box gets a number pad.
+    await home(tp);
+    await tp.tap('[data-mode=visitor]');
+    await tp.waitForSelector('#s-login:not([hidden])');
+    await typeKeys('zed'); await tap('{enter}'); await typeKeys('1aa'); await tap('{enter}');
+    await tp.waitForSelector('#s-new:not([hidden])');
+    check(await tp.evaluate(() => document.activeElement.id) === 'last' && await tp.isVisible('.osk'), 'new visitor screen opens with the keyboard on the surname box');
+    await tp.tap('#ephone');
+    check(await tp.isVisible('.osk-key[data-k="+"]') && !(await tp.isVisible('.osk-key[data-k="q"]')), 'the phone number box gets a number pad');
+    await typeKeys('07781'); await tap('{space}'); await typeKeys('1');
+    check((await tp.inputValue('#ephone')) === '07781 1', 'typing a phone number on it: ' + await tp.inputValue('#ephone'));
     await tap('{hide}');
     check(!(await tp.isVisible('.osk')), 'Hide puts the keyboard away');
+    check(await tp.isVisible('#s-new'), 'tapping Hide does not also press the button underneath it');
+    await tp.tap('#s-new [data-cancel]');
     // Admin via the lobby button gets the keyboard; admin elsewhere doesn't.
     await tp.goto(BASE + '/admin/?from=kiosk');
     await tp.tap('input[name=username]');
     check(await tp.isVisible('.osk'), 'admin login from the lobby has the on-screen keyboard');
     check(!(await admin.$('.osk')), 'admin pages on other devices have no on-screen keyboard');
+    await tp.fill('input[name=username]', 'gavin'); await tp.fill('input[name=password]', process.env.ADMIN_PASSWORD);
+    await tp.click('button.primary');
+    await tp.goto(BASE + '/admin/?p=member');
+    await tp.tap('input[name=email]');
+    check(await tp.isVisible('.osk-key[data-k="@"]') && await tp.isVisible('.osk-key[data-k="{dotcom}"]'), 'email boxes get @ and .com keys');
+    await typeKeys('mike'); await tap('@'); await typeKeys('shed'); await tap('{dotcom}');
+    check((await tp.inputValue('input[name=email]')) === 'mike@shed.com', 'email typed on the keyboard: ' + await tp.inputValue('input[name=email]'));
+    await tap('{sym}');
+    check(await tp.isVisible('.osk-key[data-k="£"]'), '?123 shows numbers and symbols');
+    await tap('{hide}');
     // Switch it off in Settings
     sql("UPDATE settings SET value = '0' WHERE key = 'osk'");
     await tp.goto(BASE + '/');
+    await home(tp);
+    await tp.tap('[data-mode=member]');
     await tp.waitForSelector('#s-login:not([hidden])');
     await tp.tap('#first');
     check(!(await tp.isVisible('.osk')), 'the on-screen keyboard can be switched off in Settings');
@@ -273,21 +411,21 @@ const smtp = net.createServer((sock) => {
     const lobby = await browser.newPage({ viewport: { width: 1024, height: 768 } });
     await lobby.clock.install();
     await lobby.goto(BASE + '/');
-    await lobby.waitForSelector('#s-login:not([hidden])');
+    await home(lobby);
     check(await lobby.isVisible('a.admin-link'), 'sign-in screen has an Admin button');
     if (SHOTS) await lobby.screenshot({ path: path.join(SHOTS, '8-admin-button.png') });
     await lobby.click('a.admin-link');
     await lobby.waitForSelector('input[name=password]');
     check(await lobby.isVisible('a.back'), 'admin login from the lobby has a way back');
     await lobby.clock.runFor(61000);
-    await lobby.waitForSelector('#s-login:not([hidden])', { timeout: 10000 });
+    await lobby.waitForSelector('#s-home:not([hidden])', { timeout: 10000 });
     check(true, 'untouched admin login page goes back to the sign-in screen');
     await lobby.click('a.admin-link');
     await lobby.fill('input[name=username]', 'gavin'); await lobby.fill('input[name=password]', process.env.ADMIN_PASSWORD);
     await lobby.click('button.primary');
     check((await lobby.textContent('#logout button')).includes('return to sign-in screen'), 'signed-in admin from the lobby sees "Sign out and return"');
     await lobby.click('#logout button');
-    await lobby.waitForSelector('#s-login:not([hidden])');
+    await home(lobby);
     check(true, 'signing out returns to the sign-in screen');
     await lobby.goto(BASE + '/admin/?from=kiosk&p=members');
     check((await lobby.textContent('h1')) === 'Admin sign-in', 'and the admin really is signed out');
@@ -297,7 +435,7 @@ const smtp = net.createServer((sock) => {
     await lobby.clock.runFor(106000);
     check(await lobby.isVisible('#kiosk-note'), 'a warning shows before an unattended admin page closes');
     await lobby.clock.runFor(16000);
-    await lobby.waitForSelector('#s-login:not([hidden])', { timeout: 10000 });
+    await lobby.waitForSelector('#s-home:not([hidden])', { timeout: 10000 });
     await lobby.goto(BASE + '/admin/?p=members');
     check((await lobby.textContent('h1')) === 'Admin sign-in', 'an unattended admin page signs out and returns to the sign-in screen');
     sql("UPDATE settings SET value = '0' WHERE key = 'demo_mode'");

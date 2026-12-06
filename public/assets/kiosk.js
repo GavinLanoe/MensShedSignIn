@@ -1,13 +1,22 @@
-// Kiosk sign-in screens: login -> (food) -> health and safety -> done.
+// Kiosk screens. Start: Member / Visitor / Sign out.
+// Sign in: name and postcode -> (new visitor details) -> (food) -> health and safety -> done.
+// Sign out: name and postcode -> done.
 (function () {
   'use strict';
   const $ = (id) => document.getElementById(id);
   const IDLE_MS = 90 * 1000;     // go back to the start after 90 s without a touch
   let status = null;
-  let person = null;             // answer from lookup
+  let mode = 'member';           // member | visitor | signout
+  let person = null;             // answer from lookup or register
   let foodId = null;
   let idleTimer = null;
   let doneTimer = null;
+
+  const MODES = {
+    member: { title: 'Member sign in', lead: 'Welcome back! Please enter your details.', go: 'Sign in' },
+    visitor: { title: 'Visitor sign in', lead: 'Welcome! Please enter your details.', go: 'Next' },
+    signout: { title: 'Sign out', lead: 'Leaving? Please enter the same details you signed in with.', go: 'Sign out' },
+  };
 
   async function api(action, body) {
     const opts = body
@@ -38,6 +47,16 @@
       '  ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   }
 
+  function paintHome() {
+    if (!status) return;
+    $('home-open').hidden = !status.open;
+    $('home-closed').hidden = status.open;
+    $('session-name').textContent = status.open ? status.label : '';
+    $('closed-next').textContent = !status.open && status.next
+      ? 'The next session is ' + status.next.name + ', ' + status.next.when + ' (' + status.next.date + ').'
+      : '';
+  }
+
   async function refresh() {
     try {
       status = await api('status');
@@ -48,44 +67,49 @@
     $('site-name').textContent = status.site_name;
     $('hs-title').textContent = status.hs_title;
     $('hs-text').textContent = status.hs_text;
+    paintHome();
     const where = current();
-    if (!status.open) {
-      if (where !== 's-done') {
-        $('closed-next').textContent = status.next
-          ? 'The next session is ' + status.next.name + ', ' + status.next.when + ' (' + status.next.date + ').'
-          : '';
-        person = null;
-        show('s-closed');
-      }
-      return;
-    }
-    $('session-name').textContent = status.session.name + ', ' + status.session.start + ' to ' + status.session.end;
-    if (where === 's-closed' || where === '') reset();
+    // Sign-in has closed part-way through: back to the start (signing out still works).
+    if (!status.open && (where === 's-new' || where === 's-food' || where === 's-hs' || (where === 's-login' && mode !== 'signout'))) reset();
   }
 
   function reset() {
     person = null; foodId = null;
     $('f-login').reset();
+    $('f-new').reset();
     $('login-error').textContent = '';
+    $('new-error').textContent = '';
     $('hs-error').textContent = '';
     $('agree').checked = false;
     $('want-email').checked = false;
-    $('email-address').value = '';
-    $('email-address').hidden = true;
-    if (status && !status.open) { show('s-closed'); return; }
-    show('s-login');
+    paintHome();
+    show('s-home');
   }
 
   function cancel() {
-    if (person) api('cancel', {}).catch(() => {});
+    api('cancel', {}).catch(() => {});
     reset();
     refresh();
   }
 
-  // Step 1
+  // Start screen
+  document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
+    mode = b.dataset.mode;
+    const m = MODES[mode];
+    $('f-login').reset();
+    $('login-error').textContent = '';
+    $('login-title').textContent = m.title;
+    $('login-lead').textContent = m.lead;
+    $('login-go').textContent = m.go;
+    document.body.dataset.mode = mode;
+    show('s-login');
+    $('first').focus();
+  }));
+
+  // Name and postcode
   $('f-login').addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    const btn = ev.target.querySelector('button');
+    const btn = $('login-go');
     const first = $('first').value.trim();
     const pc = $('pc').value.replace(/\s+/g, '').toUpperCase();
     $('login-error').textContent = '';
@@ -93,8 +117,23 @@
     if (pc.length !== 3) { $('login-error').textContent = 'Please enter the last 3 characters of your postcode.'; $('pc').focus(); return; }
     btn.disabled = true;
     try {
-      const r = await api('lookup', { first_name: first, postcode: pc });
+      if (mode === 'signout') {
+        const r = await api('signout', { first_name: first, postcode: pc });
+        if (!r.ok) { $('login-error').textContent = r.message || 'Sorry, something went wrong.'; return; }
+        document.activeElement && document.activeElement.blur();
+        person = r;
+        done('Goodbye, ' + r.first_name + '. You are signed out.', 'You signed in at ' + r.time_in + ' and out at ' + r.time_out + '. Thank you for coming!', '', 'out');
+        return;
+      }
+      const r = await api('lookup', { first_name: first, postcode: pc, kind: mode });
       if (!r.ok) {
+        if (r.error === 'new_visitor') {
+          document.activeElement && document.activeElement.blur();
+          person = { first_name: r.first_name };
+          show('s-new');
+          $('last').focus();
+          return;
+        }
         $('login-error').textContent = r.message || 'Sorry, something went wrong.';
         if (r.error === 'closed') refresh();
         return;
@@ -103,10 +142,10 @@
       person = r;
       if (r.already) {
         done('You are already signed in, ' + r.first_name + '!',
-          'You signed in today at ' + r.time + (r.food_choice ? ' and chose ' + r.food_choice.toLowerCase() : '') + '.', '');
+          'You signed in today at ' + r.time + (r.food_choice ? ' and chose ' + r.food_choice.toLowerCase() : '') + '. Please remember to sign out when you leave.', '');
         return;
       }
-      if (r.food && r.food.length) showFood(r.food); else showHs();
+      next();
     } catch (e) {
       $('login-error').textContent = 'Could not reach the server. Please try again, or ask a volunteer.';
     } finally {
@@ -115,7 +154,37 @@
   });
   $('pc').addEventListener('input', (e) => { e.target.value = e.target.value.toUpperCase(); });
 
-  // Step 2
+  // New visitor details
+  $('f-new').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const btn = ev.target.querySelector('button');
+    $('new-error').textContent = '';
+    if (!$('last').value.trim()) { $('new-error').textContent = 'Please enter your surname.'; $('last').focus(); return; }
+    btn.disabled = true;
+    try {
+      const r = await api('register', {
+        last_name: $('last').value.trim(), emergency_name: $('ename').value.trim(), emergency_phone: $('ephone').value.trim(),
+      });
+      if (!r.ok) {
+        $('new-error').textContent = r.message || 'Sorry, something went wrong.';
+        if (r.error === 'expired' || r.error === 'closed') setTimeout(cancel, 3000);
+        return;
+      }
+      document.activeElement && document.activeElement.blur();
+      person = r;
+      next();
+    } catch (e) {
+      $('new-error').textContent = 'Could not reach the server. Please try again, or ask a volunteer.';
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  function next() {
+    if (person.food && person.food.length) showFood(person.food); else showHs();
+  }
+
+  // Food
   function showFood(options) {
     const box = $('food-choices');
     box.innerHTML = '';
@@ -130,22 +199,13 @@
     show('s-food');
   }
 
-  // Step 3
+  // Health and safety (and the email offer, only for people with an email address on their record)
   function showHs() {
-    const canEmail = person && person.mail_enabled;
+    const canEmail = !!(person && person.can_email);
     $('email-block').hidden = !canEmail;
-    if (canEmail) {
-      $('email-label').textContent = person.has_email
-        ? 'Email me a confirmation (to ' + person.email_masked + ')'
-        : 'Email me a confirmation';
-    }
+    if (canEmail) $('email-label').textContent = 'Email me a confirmation (to ' + person.email_masked + ')';
     show('s-hs');
   }
-  $('want-email').addEventListener('change', (e) => {
-    const needAddress = e.target.checked && person && !person.has_email;
-    $('email-address').hidden = !needAddress;
-    if (needAddress) $('email-address').focus();
-  });
 
   $('confirm').addEventListener('click', async (ev) => {
     const btn = ev.currentTarget;
@@ -157,7 +217,6 @@
         agree: true,
         food_id: foodId,
         email: $('want-email').checked && !$('email-block').hidden,
-        email_address: $('email-address').value.trim(),
       });
       if (!r.ok) {
         $('hs-error').textContent = r.message || 'Sorry, something went wrong.';
@@ -168,7 +227,8 @@
       if (r.email === 'sent') emailNote = 'We have emailed you a confirmation.';
       else if (r.email === 'not_sent') emailNote = 'Sorry, we could not send your email this time, but you are signed in.';
       done('Thank you, ' + r.first_name + '. You are signed in!',
-        'Signed in at ' + r.time + '.' + (r.food_choice ? ' Enjoy your ' + r.food_choice.toLowerCase() + '!' : ''), emailNote);
+        'Signed in at ' + r.time + '.' + (r.food_choice ? ' Enjoy your ' + r.food_choice.toLowerCase() + '!' : '') +
+        ' Please remember to sign out when you leave.', emailNote);
     } catch (e) {
       $('hs-error').textContent = 'Could not reach the server. Please try again, or ask a volunteer.';
     } finally {
@@ -176,10 +236,11 @@
     }
   });
 
-  function done(title, detail, emailNote) {
+  function done(title, detail, emailNote, kind) {
     $('done-title').textContent = title;
     $('done-detail').textContent = detail;
     $('done-email').textContent = emailNote;
+    $('s-done').classList.toggle('out', kind === 'out');
     show('s-done');
     let left = (status && status.reset_seconds) || 10;
     const count = () => {
@@ -197,7 +258,7 @@
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
       const where = current();
-      if (where === 's-food' || where === 's-hs' || (where === 's-login' && ($('first').value || $('pc').value))) cancel();
+      if (where !== 's-home' && where !== 's-done') cancel();
     }, IDLE_MS);
   }
   ['touchstart', 'mousedown', 'keydown', 'input'].forEach((ev) => document.addEventListener(ev, poke, { passive: true }));

@@ -40,7 +40,11 @@ function migrate(PDO $pdo): void
         member_type TEXT NOT NULL DEFAULT 'visitor',
         active      INTEGER NOT NULL DEFAULT 1,
         notes       TEXT NOT NULL DEFAULT '',
-        created_at  TEXT NOT NULL
+        created_at  TEXT NOT NULL,
+        emergency_name  TEXT NOT NULL DEFAULT '',
+        emergency_phone TEXT NOT NULL DEFAULT '',
+        emergency_note  TEXT NOT NULL DEFAULT '',
+        source      TEXT NOT NULL DEFAULT ''        -- 'kiosk' or 'kiosk-demo' if they added themselves at the screen
     );
     CREATE TABLE IF NOT EXISTS sessions (
         id           INTEGER PRIMARY KEY,
@@ -73,7 +77,11 @@ function migrate(PDO $pdo): void
         agreed_hs       INTEGER NOT NULL DEFAULT 0,
         email_requested INTEGER NOT NULL DEFAULT 0,
         email_status    TEXT NOT NULL DEFAULT '',
-        demo            INTEGER NOT NULL DEFAULT 0
+        demo            INTEGER NOT NULL DEFAULT 0,
+        person_type     TEXT NOT NULL DEFAULT '',   -- member | volunteer | visitor, as they were when signing in
+        extra_session_id INTEGER,                   -- set when signed in during an extra session
+        signout_time    TEXT NOT NULL DEFAULT '',   -- 'HH:MM:SS', empty while still in the building
+        signout_by      TEXT NOT NULL DEFAULT ''    -- 'self', or the admin who signed them out
     );
     CREATE INDEX IF NOT EXISTS signins_date ON signins(signin_date);
     CREATE INDEX IF NOT EXISTS signins_member ON signins(member_id, signin_date);
@@ -112,6 +120,14 @@ function migrate(PDO $pdo): void
         status     TEXT NOT NULL DEFAULT '',
         UNIQUE (kind, ref_id, period_key)
     );
+    CREATE TABLE IF NOT EXISTS extra_sessions (
+        id         INTEGER PRIMARY KEY,
+        name       TEXT NOT NULL,
+        started_at TEXT NOT NULL,                       -- 'YYYY-MM-DD HH:MM:SS'
+        started_by TEXT NOT NULL DEFAULT '',
+        ended_at   TEXT NOT NULL DEFAULT '',
+        ended_by   TEXT NOT NULL DEFAULT ''
+    );
     CREATE TABLE IF NOT EXISTS login_attempts (
         ip TEXT NOT NULL,
         at INTEGER NOT NULL
@@ -120,6 +136,15 @@ function migrate(PDO $pdo): void
     // Columns added after the first release (CREATE TABLE IF NOT EXISTS doesn't add them to existing databases).
     add_column($pdo, 'admins', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0');
     add_column($pdo, 'admins', 'starter_password', 'INTEGER NOT NULL DEFAULT 0');
+    add_column($pdo, 'members', 'emergency_name', "TEXT NOT NULL DEFAULT ''");
+    add_column($pdo, 'members', 'emergency_phone', "TEXT NOT NULL DEFAULT ''");
+    add_column($pdo, 'members', 'emergency_note', "TEXT NOT NULL DEFAULT ''");
+    add_column($pdo, 'members', 'source', "TEXT NOT NULL DEFAULT ''");
+    add_column($pdo, 'signins', 'person_type', "TEXT NOT NULL DEFAULT ''");
+    add_column($pdo, 'signins', 'extra_session_id', 'INTEGER');
+    add_column($pdo, 'signins', 'signout_time', "TEXT NOT NULL DEFAULT ''");
+    add_column($pdo, 'signins', 'signout_by', "TEXT NOT NULL DEFAULT ''");
+    $pdo->exec('CREATE INDEX IF NOT EXISTS signins_open ON signins(signin_date, signout_time)');
 }
 
 function add_column(PDO $pdo, string $table, string $column, string $definition): void
@@ -137,7 +162,8 @@ function default_settings(): array
         'demo_mode'      => '0',
         'demo_session_id'=> '0',
         'reset_seconds'  => '10',
-        'osk'            => '1',        // on-screen keyboard on the sign-in screen (and admin opened from it)
+        'osk'            => '1',
+        'any_time'       => '1',        // people can sign in and out outside session times too        // on-screen keyboard on the sign-in screen (and admin opened from it)
         'hs_title'       => 'Health and safety',
         'hs_text'        => "Before you start, please confirm that:\n\n"
             . "• I will only use tools and machines I have been shown how to use, or I will ask a volunteer first.\n"
@@ -187,12 +213,12 @@ function seed(PDO $pdo): void
         $a->execute([$user, $hash, date('Y-m-d H:i:s')]);
     }
 
-    // Ten test visitors (to be replaced by the membership import).
-    $m = $pdo->prepare('INSERT INTO members (first_name, last_name, postcode, email, member_type, notes, created_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)');
+    // Ten test people (to be replaced by the membership import).
+    $m = $pdo->prepare('INSERT INTO members (first_name, last_name, postcode, email, member_type, notes, created_at,
+                        emergency_name, emergency_phone, emergency_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     $now = date('Y-m-d H:i:s');
     foreach (test_visitors() as $t) {
-        $m->execute([$t[0], $t[1], $t[2], $t[3], 'visitor', 'Test visitor', $now]);
+        $m->execute([$t[0], $t[1], $t[2], $t[3], $t[4], 'Test person', $now, $t[5], $t[6], $t[7]]);
     }
     $set->execute(['seeded', $now]);
     $pdo->commit();
@@ -208,18 +234,25 @@ function starter_admins(): array
 
 function test_visitors(): array
 {
+    // first, last, postcode, email, type, emergency contact name, phone, note (all made up)
     return [
-        ['Dave',  'Le Page',   'GY1 2AB', 'dave.lepage@example.com'],
-        ['John',  'Ogier',     'GY5 7HQ', 'john.ogier@example.com'],
-        ['John',  'Mahy',      'GY6 8LS', ''],
-        ['Peter', 'Brehaut',   'GY2 4DX', 'peter.brehaut@example.com'],
-        ['Mike',  'Robin',     'GY4 6JN', ''],
-        ['Steve', 'Tostevin',  'GY7 9QE', 'steve.tostevin@example.com'],
-        ['Paul',  'Le Prevost','GY3 5BU', ''],
-        ['Tony',  'De Garis',  'GY8 0AL', 'tony.degaris@example.com'],
-        ['Colin', 'Bichard',   'GY9 3TW', ''],
-        ['Alan',  'Falla',     'GY1 1WG', 'alan.falla@example.com'],
+        ['Dave',  'Le Page',   'GY1 2AB', 'dave.lepage@example.com',    'member',  'Sue Le Page (wife)', '07781 000101', ''],
+        ['John',  'Ogier',     'GY5 7HQ', 'john.ogier@example.com',     'member',  'Mark Ogier (son)', '07781 000102', ''],
+        ['John',  'Mahy',      'GY6 8LS', '',                           'member',  'Ann Mahy (wife)', '07781 000103', 'Diabetic: sweets in his jacket pocket'],
+        ['Peter', 'Brehaut',   'GY2 4DX', 'peter.brehaut@example.com',  'member',  'Jill Brehaut (daughter)', '07781 000104', ''],
+        ['Mike',  'Robin',     'GY4 6JN', '',                           'member',  '', '', ''],
+        ['Steve', 'Tostevin',  'GY7 9QE', 'steve.tostevin@example.com', 'volunteer', 'Karen Tostevin (wife)', '07781 000106', ''],
+        ['Paul',  'Le Prevost','GY3 5BU', '',                           'member',  'Linda Le Prevost (wife)', '07781 000107', 'Heart condition: GTN spray in his bag'],
+        ['Tony',  'De Garis',  'GY8 0AL', 'tony.degaris@example.com',   'member',  'Rob De Garis (brother)', '07781 000108', ''],
+        ['Colin', 'Bichard',   'GY9 3TW', '',                           'visitor', '', '', ''],
+        ['Alan',  'Falla',     'GY1 1WG', 'alan.falla@example.com',     'visitor', 'Jean Falla (wife)', '07781 000110', ''],
     ];
+}
+
+/** How a person type is shown. */
+function type_label(string $type): string
+{
+    return ['member' => 'Member', 'volunteer' => 'Volunteer', 'visitor' => 'Visitor'][$type] ?? ($type === '' ? '–' : ucfirst($type));
 }
 
 function setting(string $key, ?string $default = null): string

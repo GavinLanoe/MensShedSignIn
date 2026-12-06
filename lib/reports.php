@@ -34,7 +34,15 @@ function report_data(string $from, string $to, string $group = 'week', int $sess
     }
     $q = db()->prepare($sql . ' ORDER BY signin_date, signin_time');
     $q->execute($args);
-    $rows = $q->fetchAll();
+    // Someone who signs out and comes back the same day counts once for that session.
+    $rows = $seen = [];
+    foreach ($q->fetchAll() as $r) {
+        $k = ($r['member_id'] ? 'm' . $r['member_id'] : 'n' . $r['member_name']) . '|' . $r['signin_date'] . '|' . ($r['session_id'] ?? $r['session_name']);
+        if (!isset($seen[$k])) {
+            $seen[$k] = true;
+            $rows[] = $r;
+        }
+    }
 
     // Empty buckets first so quiet weeks show as 0.
     $periods = [];
@@ -42,7 +50,7 @@ function report_data(string $from, string $to, string $group = 'week', int $sess
         $k = period_key(date('Y-m-d', $t), $group);
         $periods[$k] ??= ['key' => $k, 'label' => period_label($k, $group), 'visits' => 0, 'people' => [], 'sessions' => []];
     }
-    $people = $sessions = $bySession = $food = $perPerson = [];
+    $people = $sessions = $bySession = $food = $perPerson = $types = [];
     // "No food" only counts at sessions where food was on offer (someone chose food that day, or the session offers it now).
     $foodNow = array_flip(array_map('intval', db()->query('SELECT id FROM sessions WHERE food_enabled = 1')->fetchAll(PDO::FETCH_COLUMN)));
     $foodDays = [];
@@ -59,6 +67,7 @@ function report_data(string $from, string $to, string $group = 'week', int $sess
         $periods[$k]['people'][$who] = true;
         $periods[$k]['sessions'][$held] = true;
         $people[$who] = true;
+        $types[type_label($r['person_type'] ?: 'unknown')][$who] = true;
         $sessions[$held] = true;
         $bs = &$bySession[$r['session_name']];
         $bs ??= ['visits' => 0, 'held' => []];
@@ -100,9 +109,25 @@ function report_data(string $from, string $to, string $group = 'week', int $sess
         'periods' => array_values($periods),
         'by_session' => $bySession,
         'food' => $food,
+        'types' => array_map('count', $types),
         'per_person' => array_values($perPerson),
         'rows' => $rows,
     ];
+}
+
+/** " (8 members, 2 visitors)" from a type => count list. */
+function types_text(array $types): string
+{
+    if (!$types || (count($types) === 1 && isset($types['Unknown']))) {
+        return '';
+    }
+    $order = ['Member' => 1, 'Volunteer' => 2, 'Visitor' => 3];
+    uksort($types, fn($a, $b) => ($order[$a] ?? 9) <=> ($order[$b] ?? 9));
+    $parts = [];
+    foreach ($types as $t => $n) {
+        $parts[] = $n . ' ' . ($t === 'Unknown' ? 'not recorded' : strtolower($t) . ($n === 1 ? '' : 's'));
+    }
+    return ' (' . implode(', ', $parts) . ')';
 }
 
 // ---------- email texts ----------
@@ -124,11 +149,11 @@ function session_report_text(array $s, string $date): array
         '',
         $s['name'] . ', ' . date('l j F Y', strtotime($date)) . ' (' . $s['start_time'] . '–' . $s['end_time'] . ')',
         '',
-        'People signed in: ' . $d['visits'],
+        'People signed in: ' . $d['visits'] . types_text($d['types']),
         'First visit ever: ' . count($d['newcomers']) . ($d['newcomers'] ? ' (' . implode(', ', array_column($d['newcomers'], 'member_name')) . ')' : ''),
     ];
     // Compare with the previous four times this session ran.
-    $prev = db()->prepare('SELECT signin_date, COUNT(*) AS n FROM signins WHERE demo = 0 AND session_id = ? AND signin_date < ?
+    $prev = db()->prepare('SELECT signin_date, COUNT(DISTINCT COALESCE(member_id, member_name)) AS n FROM signins WHERE demo = 0 AND session_id = ? AND signin_date < ?
                            GROUP BY signin_date ORDER BY signin_date DESC LIMIT 4');
     $prev->execute([$s['id'], $date]);
     $prev = $prev->fetchAll();
@@ -146,7 +171,8 @@ function session_report_text(array $s, string $date): array
     $L[] = '';
     $L[] = 'Who came:';
     foreach ($d['rows'] as $r) {
-        $L[] = '  ' . substr($r['signin_time'], 0, 5) . '  ' . $r['member_name'] . ($r['food_choice'] !== '' ? '  (' . $r['food_choice'] . ')' : '');
+        $L[] = '  ' . substr($r['signin_time'], 0, 5) . '  ' . $r['member_name'] . ($r['person_type'] === 'visitor' ? ' (visitor)' : '')
+            . ($r['food_choice'] !== '' ? '  (' . $r['food_choice'] . ')' : '');
     }
     if (!$d['rows']) {
         $L[] = '  Nobody signed in.';
@@ -173,7 +199,7 @@ function period_report_text(array $rep, string $from, string $to): array
         nice_range($from, $to),
         '',
         'Visits (sign-ins): ' . $d['visits'] . $change($d['visits'], $p['visits']),
-        'Different people: ' . $d['people'] . $change($d['people'], $p['people']),
+        'Different people: ' . $d['people'] . $change($d['people'], $p['people']) . types_text($d['types']),
         'Sessions held: ' . $d['sessions_held'],
         'Average per session: ' . $d['average'],
         'First visits: ' . count($d['newcomers']),
@@ -408,7 +434,7 @@ function page_reports(): void
     echo '<p class="muted">' . h(nice_range($from, $to)) . ($sid ? ', ' . h(session_by_id($sid)['name'] ?? '') : ', all sessions') . '. Demo sign-ins are not counted.</p>';
     echo '<div class="tiles">'
         . '<div class="tile"><b>' . $d['visits'] . '</b><span>visits (sign-ins)</span></div>'
-        . '<div class="tile"><b>' . $d['people'] . '</b><span>different people</span></div>'
+        . '<div class="tile"><b>' . $d['people'] . '</b><span>different people' . h(types_text($d['types'])) . '</span></div>'
         . '<div class="tile"><b>' . $d['sessions_held'] . '</b><span>sessions held</span></div>'
         . '<div class="tile"><b>' . $d['average'] . '</b><span>average per session</span></div>'
         . '<div class="tile"><b>' . count($d['newcomers']) . '</b><span>first visits</span></div></div>';
