@@ -16,7 +16,7 @@ header('Cache-Control: no-store');
 <link rel="manifest" href="assets/manifest.json">
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="assets/icon-180.png">
-<link rel="stylesheet" href="assets/kiosk.css?v=3">
+<link rel="stylesheet" href="assets/kiosk.css?v=4">
 <link rel="stylesheet" href="assets/osk.css?v=1">
 </head>
 <body<?= setting('osk') !== '0' ? ' data-osk' : '' ?>>
@@ -58,30 +58,68 @@ header('Cache-Control: no-store');
     <form id="f-login" autocomplete="off" novalidate>
       <label for="first">Your first name</label>
       <input id="first" name="first" type="text" autocapitalize="words" autocorrect="off" spellcheck="false" maxlength="40" required>
-      <label for="pc">Last 3 characters of your postcode</label>
+      <label for="pc" id="pc-label">Last 3 characters of your postcode</label>
       <input id="pc" name="pc" type="text" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="4" class="pc" required>
-      <p class="hint">For example, if your postcode is GY1 <b>2AB</b>, enter <b>2AB</b>.</p>
+      <p class="hint" id="pc-hint">For example, if your postcode is GY1 <b>2AB</b>, enter <b>2AB</b>.</p>
       <p class="error" id="login-error" role="alert"></p>
       <button class="big primary" type="submit" id="login-go">Sign in</button>
     </form>
     <button class="link" type="button" data-cancel>Back</button>
   </section>
 
-  <!-- A visitor who isn't on the list yet -->
-  <section class="screen" id="s-new" hidden>
-    <h1>Welcome, <span class="who"></span>!</h1>
-    <p class="lead">You haven't visited before (or not with those details), so we need a little more information.</p>
-    <form id="f-new" autocomplete="off" novalidate>
-      <label for="last">Your surname</label>
-      <input id="last" type="text" autocapitalize="words" autocorrect="off" spellcheck="false" maxlength="60" required>
-      <label for="ename">Who should we contact in an emergency? <span class="opt">(optional)</span></label>
-      <input id="ename" type="text" autocapitalize="words" autocorrect="off" spellcheck="false" maxlength="80" placeholder="Their name">
-      <label for="ephone">Their phone number <span class="opt">(optional)</span></label>
-      <input id="ephone" type="text" autocorrect="off" spellcheck="false" maxlength="30" class="phone" data-osk-phone>
-      <p class="error" id="new-error" role="alert"></p>
+  <!-- Returning visitor: check the details we have -->
+  <section class="screen" id="s-vcheck" hidden>
+    <h1>Welcome back, <span class="who"></span>!</h1>
+    <p class="lead">Please check your details are still correct.</p>
+    <dl class="details" id="vcheck-list"></dl>
+    <button class="big primary" type="button" id="vcheck-yes">Yes, these are correct</button>
+    <button class="big" type="button" id="vcheck-change">Change my details</button>
+    <button class="link" type="button" data-cancel>Start again</button>
+  </section>
+
+  <!-- Visitor details: new visitors fill them in; returning visitors can correct them -->
+  <section class="screen" id="s-vform" hidden>
+    <h1 id="vform-title">Welcome! Please tell us about yourself</h1>
+    <p class="lead" id="vform-lead">We keep these details so that next time you only need to check them.</p>
+    <form id="f-vform" autocomplete="off" novalidate>
+      <div class="pair">
+        <div><label for="v-first">First name</label>
+        <input id="v-first" type="text" autocapitalize="words" autocorrect="off" spellcheck="false" maxlength="40"></div>
+        <div><label for="v-last">Surname</label>
+        <input id="v-last" type="text" autocapitalize="words" autocorrect="off" spellcheck="false" maxlength="60"></div>
+      </div>
+      <label for="v-email">Email address <span class="opt">(if you have one)</span></label>
+      <input id="v-email" type="email" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="120">
+      <label for="v-address">Address <span class="opt">(house and road, parish)</span></label>
+      <input id="v-address" type="text" autocapitalize="words" autocorrect="off" spellcheck="false" maxlength="200">
+      <label for="v-postcode">Postcode</label>
+      <input id="v-postcode" type="text" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="10" class="pc">
+      <h2 class="sub">In an emergency, who should we contact?</h2>
+      <div class="pair">
+        <div><label for="v-ename">Their name</label>
+        <input id="v-ename" type="text" autocapitalize="words" autocorrect="off" spellcheck="false" maxlength="80"></div>
+        <div><label for="v-ephone">Their phone number</label>
+        <input id="v-ephone" type="text" autocorrect="off" spellcheck="false" maxlength="30" class="phone" data-osk-phone></div>
+      </div>
+      <p class="error" id="vform-error" role="alert"></p>
       <button class="big primary" type="submit">Next</button>
     </form>
     <button class="link" type="button" data-cancel>Start again</button>
+  </section>
+
+  <!-- Change emergency contact (from the health and safety screen) -->
+  <section class="screen" id="s-contact" hidden>
+    <h1>Your emergency contact</h1>
+    <p class="lead">Who should we contact if something happens to you while you are here?</p>
+    <form id="f-contact" autocomplete="off" novalidate>
+      <label for="c-name">Their name <span class="opt">(and how they know you, e.g. wife, son)</span></label>
+      <input id="c-name" type="text" autocapitalize="words" autocorrect="off" spellcheck="false" maxlength="80">
+      <label for="c-phone">Their phone number</label>
+      <input id="c-phone" type="text" autocorrect="off" spellcheck="false" maxlength="30" class="phone" data-osk-phone>
+      <p class="error" id="contact-error" role="alert"></p>
+      <button class="big primary" type="submit">Save</button>
+    </form>
+    <button class="link" type="button" id="contact-back">Back without changing</button>
   </section>
 
   <!-- Step 2: food -->
@@ -94,6 +132,11 @@ header('Cache-Control: no-store');
   <!-- Step 3: health and safety -->
   <section class="screen" id="s-hs" hidden>
     <h1><span id="hs-title">Health and safety</span></h1>
+    <div class="contact-box" id="contact-box" hidden>
+      <div><span class="muted">Your emergency contact</span><br><b id="contact-show"></b></div>
+      <button class="change" type="button" id="contact-edit">Change</button>
+      <p>Please check this is correct.</p>
+    </div>
     <p class="lead">Hello <span class="who"></span>. Please read this and tick the box.</p>
     <div class="hs-text" id="hs-text" tabindex="0"></div>
     <label class="check"><input type="checkbox" id="agree"> <span>I have read this and I agree</span></label>
@@ -110,13 +153,14 @@ header('Cache-Control: no-store');
     <div class="tick" aria-hidden="true">✓</div>
     <h1 id="done-title"></h1>
     <p class="lead" id="done-detail"></p>
+    <p class="remind" id="done-remind">Please remember to <b>sign out</b> on this screen when you leave.</p>
     <p class="muted" id="done-email"></p>
     <button class="big" type="button" data-cancel>Done</button>
     <p class="muted small" id="done-count"></p>
   </section>
 </main>
 
-<script src="assets/osk.js?v=2"></script>
-<script src="assets/kiosk.js?v=3"></script>
+<script src="assets/osk.js?v=3"></script>
+<script src="assets/kiosk.js?v=4"></script>
 </body>
 </html>

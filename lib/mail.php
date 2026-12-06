@@ -103,7 +103,7 @@ function smtp_send(string $from, string $to, string $subject, string $body, arra
     fclose($fp);
 }
 
-function confirmation_email(string $firstName, array $signin): array
+function confirmation_email(string $firstName, array $signin, ?string $hsText = null): array
 {
     $site = setting('site_name');
     $subject = "$site: you signed in on " . date('l j F Y', strtotime($signin['signin_date']));
@@ -122,8 +122,8 @@ function confirmation_email(string $firstName, array $signin): array
     $lines[] = '';
     $lines[] = 'You agreed to the health and safety statement:';
     $lines[] = '';
-    $lines[] = setting('hs_text');
+    $lines[] = $hsText ?? setting('hs_text');
     $lines[] = '';
-    $lines[] = 'Enjoy your day at the Shed.';
+    $lines[] = 'Please remember to sign out on the screen when you leave. Enjoy your day at the Shed.';
     return [$subject, implode("\n", $lines)];
 }

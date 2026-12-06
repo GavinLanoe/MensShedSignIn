@@ -7,6 +7,11 @@ Plain British English in anything the site shows; readers are not technical.
 - Tables and starter data (10 test visitors, Wednesday and Saturday sessions, weekly/monthly reports) are in `lib/db.php`.
   New columns on an existing install need an `ALTER TABLE` in `migrate()`; `CREATE TABLE IF NOT EXISTS` won't add them.
 - Demo sign-ins (`signins.demo = 1`) must never count in reports.
+- Kiosk flow (public/api.php + assets/kiosk.js): members sign in with first name + last 3 of postcode and check their emergency
+  contact on the health and safety screen; visitors use first name + full postcode, confirm (or enter) their details incl.
+  emergency contact, and get the separate visitors' H&S text. Changes made at the screen are emailed to `membership_email`.
+  Sign-out uses first name + last 3 of postcode. `kiosk_state()` picks scheduled session > extra session > "Outside session times" (setting `any_time`).
+- Who's here = today's sign-ins with `signout_time = ''`. Emergency contact details are admin-only.
 - Reports are sent once per session/period (`report_log` unique key). `run_due_reports()` is safe to call any time.
 - Test: `ADMIN_PASSWORD=testpassword123 node tests/e2e.js` (uses its own temporary database via `SHED_DB_PATH`).
 - Starter admins (chair, secretary, treasurer, shedmanager) are seeded in `lib/db.php` with the simple shared password `shed2026` (owner's choice: the site is only on the Shed's network) and `starter_password = 1`; the Admins page nags until they're changed.
@@ -16,5 +21,7 @@ Plain British English in anything the site shows; readers are not technical.
 
 ## Open questions
 
-- Import of the membership database (CSV import exists on Visitors → Import; check the columns match their export).
-- Health and safety wording is a placeholder: the Shed should supply the real text.
+- Import of the membership database (CSV import exists on People → Import, including address and emergency contact columns; check they match their export).
+- Health and safety wording (members' and visitors') is a placeholder: the Shed should supply the real text.
+- Fire / evacuation: the owner wants the Who's here list reachable if the building has to be evacuated (a hosted copy or a sync). Not built yet.
+- Data protection: the owner is handling the policy separately (the system now stores visitors' addresses and everyone's emergency contacts).

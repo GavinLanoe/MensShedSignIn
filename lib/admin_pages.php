@@ -371,6 +371,7 @@ function member_fields(): array
         'postcode' => clean_postcode($_POST['postcode'] ?? ''),
         'email' => trim($_POST['email'] ?? ''),
         'phone' => trim($_POST['phone'] ?? ''),
+        'address' => mb_substr(trim($_POST['address'] ?? ''), 0, 200),
         'member_type' => in_array($_POST['member_type'] ?? '', ['visitor', 'member', 'volunteer'], true) ? $_POST['member_type'] : 'member',
         'active' => !empty($_POST['active']) ? 1 : 0,
         'notes' => trim($_POST['notes'] ?? ''),
@@ -435,7 +436,7 @@ function page_member(): void
         }
         $m = $f + ['id' => $id];
     }
-    $m = $m ?? ['first_name' => '', 'last_name' => '', 'postcode' => '', 'email' => '', 'phone' => '', 'member_type' => 'member', 'active' => 1, 'notes' => '',
+    $m = $m ?? ['first_name' => '', 'last_name' => '', 'postcode' => '', 'email' => '', 'phone' => '', 'address' => '', 'member_type' => 'member', 'active' => 1, 'notes' => '',
                 'emergency_name' => '', 'emergency_phone' => '', 'emergency_note' => ''];
     head($id ? 'Edit ' . $m['first_name'] . ' ' . $m['last_name'] : 'Add a person');
     if ($err) {
@@ -444,7 +445,8 @@ function page_member(): void
     echo '<form method="post" class="card narrow">' . csrf_field()
         . '<label>First name (used to sign in) <input name="first_name" value="' . h($m['first_name']) . '" required maxlength="40"></label>'
         . '<label>Last name <input name="last_name" value="' . h($m['last_name']) . '" maxlength="60"></label>'
-        . '<label>Postcode (the last 3 characters are used to sign in) <input name="postcode" value="' . h($m['postcode']) . '" required maxlength="10"></label>'
+        . '<label>Address (without the postcode) <input name="address" value="' . h($m['address']) . '" maxlength="200"></label>'
+        . '<label>Postcode (members sign in with the last 3 characters; visitors with all of it) <input name="postcode" value="' . h($m['postcode']) . '" required maxlength="10"></label>'
         . '<label>Email (optional; without one, the screen won\'t offer an email confirmation) <input type="email" name="email" value="' . h($m['email']) . '" maxlength="120"></label>'
         . '<label>Phone (optional) <input name="phone" value="' . h($m['phone']) . '" maxlength="30"></label>'
         . '<label>Type <select name="member_type">';
@@ -481,6 +483,7 @@ function page_import(): void
         $cEName = $col(['emergency name', 'emergency contact', 'emergency contact name', 'emergency_name', 'next of kin']);
         $cEPhone = $col(['emergency phone', 'emergency number', 'emergency contact phone', 'emergency contact number', 'emergency_phone', 'next of kin phone']);
         $cENote = $col(['emergency note', 'emergency_note', 'medical', 'medical notes']);
+        $cAddr = $col(['address', 'postal address', 'address 1', 'address line 1']);
         $result = ['added' => 0, 'skipped' => []];
         if ($cFirst === null || $cPc === null) {
             $result['skipped'][] = 'The first row must have column names, including "first name" and "postcode".';
@@ -490,7 +493,7 @@ function page_import(): void
                 $existing[norm_name($e['first_name']) . '|' . clean_postcode($e['postcode'])] = true;
             }
             $ins = db()->prepare('INSERT INTO members (first_name, last_name, postcode, email, phone, member_type, created_at,
-                                  emergency_name, emergency_phone, emergency_note) VALUES (?,?,?,?,?,?,?,?,?,?)');
+                                  emergency_name, emergency_phone, emergency_note, address) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
             $cell = fn(array $row, ?int $c, int $max) => $c === null ? '' : mb_substr(trim((string)($row[$c] ?? '')), 0, $max);
             $line = 1;
             db()->beginTransaction();
@@ -514,7 +517,7 @@ function page_import(): void
                 $type = strtolower(trim($cType !== null ? ($row[$cType] ?? '') : ''));
                 $ins->execute([$first, trim($cLast !== null ? ($row[$cLast] ?? '') : ''), $pc, valid_email($email) ? $email : '',
                     trim($cPhone !== null ? ($row[$cPhone] ?? '') : ''), in_array($type, ['member', 'volunteer'], true) ? $type : ($type === '' ? 'member' : 'visitor'),
-                    date('Y-m-d H:i:s'), $cell($row, $cEName, 80), $cell($row, $cEPhone, 30), $cell($row, $cENote, 500)]);
+                    date('Y-m-d H:i:s'), $cell($row, $cEName, 80), $cell($row, $cEPhone, 30), $cell($row, $cENote, 500), $cell($row, $cAddr, 200)]);
                 $existing[$key] = true;
                 $result['added']++;
             }
@@ -534,7 +537,7 @@ function page_import(): void
         }
     }
     echo '<p>Save the spreadsheet as a <b>CSV</b> file. The first row must hold the column names. Recognised columns: '
-        . '<code>first name</code>, <code>last name</code>, <code>postcode</code>, <code>email</code>, <code>phone</code>, <code>type</code> '
+        . '<code>first name</code>, <code>last name</code>, <code>address</code>, <code>postcode</code>, <code>email</code>, <code>phone</code>, <code>type</code> '
         . '(member, visitor or volunteer), <code>emergency name</code>, <code>emergency phone</code>, <code>emergency note</code>. Only first name and postcode are required. People already on the list (same first name and postcode) are skipped.</p>'
         . '<form method="post" enctype="multipart/form-data" class="card narrow">' . csrf_field()
         . '<label>CSV file <input type="file" name="csv" accept=".csv,text/csv" required></label>'
@@ -810,7 +813,9 @@ function page_settings(): void
         } elseif ($act === 'hs') {
             set_setting('hs_title', mb_substr(trim($_POST['hs_title'] ?? ''), 0, 80) ?: 'Health and safety');
             set_setting('hs_text', mb_substr(trim(str_replace("\r\n", "\n", $_POST['hs_text'] ?? '')), 0, 5000));
-            flash('Health and safety statement saved.');
+            set_setting('hs_visitor_title', mb_substr(trim($_POST['hs_visitor_title'] ?? ''), 0, 80) ?: 'Health and safety for visitors');
+            set_setting('hs_visitor_text', mb_substr(trim(str_replace("\r\n", "\n", $_POST['hs_visitor_text'] ?? '')), 0, 5000));
+            flash('Health and safety statements saved.');
         } elseif ($act === 'mail') {
             $mode = in_array($_POST['mail_mode'] ?? '', ['off', 'mail', 'smtp'], true) ? $_POST['mail_mode'] : 'off';
             $from = trim($_POST['mail_from'] ?? '');
@@ -829,6 +834,14 @@ function page_settings(): void
                 set_setting('smtp_pass', (string)$_POST['smtp_pass']);
             }
             flash('Email settings saved.');
+        } elseif ($act === 'membership') {
+            $e = trim($_POST['membership_email'] ?? '');
+            if ($e !== '' && !valid_email($e)) {
+                flash('That email address does not look right.', 'error');
+                redirect('settings');
+            }
+            set_setting('membership_email', $e);
+            flash($e === '' ? 'No membership secretary email: changes made on the screen will not be emailed.' : 'Saved. Changes made on the screen will be emailed to ' . $e . '.');
         } elseif ($act === 'mail_test') {
             $to = trim($_POST['test_to'] ?? '');
             $r = send_mail($to, setting('site_name') . ': test email', "This is a test email from the sign-in system.\n\nIf you can read this, email is working.");
@@ -859,10 +872,21 @@ function page_settings(): void
         . 'Signing out always works.</label>'
         . '<button class="btn primary">Save</button></form></section>';
 
-    echo '<section class="card"><h2>Health and safety statement</h2><p class="muted">Everyone must tick to agree to this when they sign in. Keep it short.</p>'
+    echo '<section class="card"><h2>Health and safety statements</h2><p class="muted">Everyone must tick to agree when they sign in. '
+        . 'Members (and volunteers) see the first; visitors see the second, as they may not be allowed to use the machinery. Keep them short.</p>'
         . '<form method="post">' . csrf_field() . '<input type="hidden" name="action" value="hs">'
+        . '<div class="cols"><div><h3>For members</h3>'
         . '<label>Heading <input name="hs_title" value="' . h(setting('hs_title')) . '" maxlength="80"></label>'
-        . '<label>Statement <textarea name="hs_text" rows="10" maxlength="5000">' . h(setting('hs_text')) . '</textarea></label>'
+        . '<label>Statement <textarea name="hs_text" rows="12" maxlength="5000">' . h(setting('hs_text')) . '</textarea></label></div>'
+        . '<div><h3>For visitors</h3>'
+        . '<label>Heading <input name="hs_visitor_title" value="' . h(setting('hs_visitor_title')) . '" maxlength="80"></label>'
+        . '<label>Statement <textarea name="hs_visitor_text" rows="12" maxlength="5000">' . h(setting('hs_visitor_text')) . '</textarea></label></div></div>'
+        . '<button class="btn primary">Save</button></form></section>';
+
+    echo '<section class="card"><h2>Membership secretary</h2><p class="muted">When someone changes their emergency contact or other details on the sign-in screen, '
+        . 'the change is saved straight away and an email with the old and new details goes to this address (email must be switched on below).</p>'
+        . '<form method="post" class="row">' . csrf_field() . '<input type="hidden" name="action" value="membership">'
+        . '<label>Membership secretary’s email <input type="email" name="membership_email" value="' . h(setting('membership_email')) . '" maxlength="120"></label>'
         . '<button class="btn primary">Save</button></form></section>';
 
     $mode = setting('mail_mode');

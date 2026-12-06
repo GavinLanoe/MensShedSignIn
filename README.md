@@ -1,33 +1,47 @@
-# Men's Shed Guernsey: visitor sign-in
+# Men's Shed Guernsey: sign-in
 
-A sign-in screen for a tablet, iPad or PC at the Shed entrance, with an admin back office for managing visitors, sessions, food choices and footfall reports.
+A sign-in screen for a touch screen, tablet or PC at the Shed entrance, with an admin back office for managing members and visitors, sessions, food choices, who is in the building, and footfall reports.
 
 ## What it does
 
-**Sign-in screen** (the web address of the site, e.g. `https://signin.example.org/`)
+**Sign-in screen** (the web address of the site, e.g. `http://shed-pc/`)
 
-1. The visitor enters their **first name** and the **last 3 characters of their postcode** (GY1 **2AB** → `2AB`).
+The start screen has three big buttons: **Member**, **Visitor** and **Sign out**. Everyone in the building for 15 minutes or more should sign in, and sign out when they leave.
+
+*Members* (and volunteers)
+1. Enter their **first name** and the **last 3 characters of their postcode** (GY1 **2AB** → `2AB`).
 2. If the session offers food, they pick from that session's food list (or "No food for me today, thanks").
-3. They read the **health and safety statement** and tick to agree. They can also ask for a **confirmation email**: to the address on file, or one they type if none is on file.
-4. A "Thank you" screen shows, then clears itself after 10 seconds for the next person.
+3. The **health and safety statement** shows with their **emergency contact**, and they are asked to check it. **Change** lets them correct it; the change is saved and the **membership secretary is emailed** the old and new details.
+4. They tick to agree. If they have an email address on file they can ask for a **confirmation email** (people without one aren't offered it).
 
-- Sign-in only works **during a session's opening times** (for example Saturday 10:00–14:00 with bacon on toast or bacon in bread; Wednesday 09:00–14:00 with no food). Outside those times the screen says it's closed and shows when the next session is.
-- Signing in twice in the same session just says "You are already signed in".
+*Visitors*
+1. Enter their **first name** and their **full postcode**.
+2. **Returning visitors** see the details we hold (name, email, address, postcode, emergency contact) and confirm them or press **Change my details**. Changes are saved and emailed to the membership secretary.
+3. **New visitors** fill in their name, email address (optional), address, postcode and an emergency contact (required). These are kept for next time.
+4. Food (if offered), then the **visitors' health and safety notice** (separate from the members' one, as visitors may not be allowed to use machinery), which they must agree to.
+
+*After signing in*, a confirmation shows for **15 seconds**, reminding them to sign out when they leave, then the screen returns to the start.
+
+*Sign out*: first name and the last 3 characters of the postcode. Signing out works even when sign-in is closed.
+
+- **Session times.** Scheduled sessions (for example Saturday 10:00–14:00 with bacon on toast or bacon in bread; Wednesday 09:00–14:00 with no food) decide what people are signed in to and whether food is offered. An admin can start an **extra session** for an evening or other unusual opening, and end it when done. By default people can also sign in **at any time**: outside sessions they are recorded as "Outside session times" (this can be switched off in Settings, which makes the screen say it is closed).
+- Signing in again while still signed in just says "You are already signed in". After signing out, someone can sign in again (they are only counted once for that session in the reports).
 - If someone walks away part-way through, the screen goes back to the start after 90 seconds.
-- **On-screen keyboard**: tapping any text box brings up a large keyboard at the bottom of the screen. The Enter key says what it will do ("Next", "Sign in"). Names get a capital letter automatically, postcodes come out in capitals, and email boxes have `@` and `.com` keys. Admin pages opened from the sign-in screen's Admin button get the keyboard too. It can be switched off in Settings, for example on an iPad, which has a good keyboard of its own.
+- **On-screen keyboard**: tapping any text box brings up a large keyboard at the bottom of the screen. The Enter key says what it will do ("Next", "Sign in"). Names get a capital letter automatically, postcodes come out in capitals, phone boxes get a number pad and email boxes have `@` and `.com` keys. Admin pages opened from the sign-in screen's Admin button get the keyboard too. It can be switched off in Settings, for example on an iPad, which has a good keyboard of its own.
 - **Demo mode** keeps the screen open all the time so people can try it. Demo sign-ins are kept apart and never counted in reports.
 
 **Admin back office** (`/admin/`, password protected)
 
 | Page | What it's for |
 |---|---|
-| Today | Is sign-in open now, who has signed in today, food totals. Sign someone in by hand if the screen can't find them. |
-| Visitors | Add, edit, switch off or remove people. Import a spreadsheet (CSV). Warns if two people would have the same name and postcode ending. |
+| Today | Is sign-in open now, how many are in the building, who has signed in today (and out), food totals. Sign someone in by hand. Start or end an extra session. |
+| Who's here | **Everyone signed in and not yet signed out**, marked Member or Visitor, with an **Emergency contact** button for each (name, phone, any medical note) and **Show all emergency contacts** for a roll call. Print the list, sign someone out, or sign everyone out at the end of the day. |
+| People | Members, volunteers and visitors: add, edit (including address and emergency contact), switch off or remove. Visitors who added themselves at the screen are marked. Import a spreadsheet (CSV). |
 | Sessions & food | Opening days and times, whether food is offered, the food list, and the after-session email report. |
-| Sign-in log | Every sign-in by date, with CSV download. Delete mistakes and demo sign-ins. |
-| Reports | Footfall by **day, week or month** for any date range: visits, different people, sessions held, average per session, first visits, by session, food, most regular. Chart, tables and CSV. |
+| Sign-in log | Every sign-in and sign-out by date, Member or Visitor, with CSV download. Delete mistakes and demo sign-ins. |
+| Reports | Footfall by **day, week or month** for any date range: visits, different people (members and visitors), sessions held, average per session, first visits, by session, food, most regular. Chart, tables and CSV. |
 | Reports → Email reports | **After-session reports** and **scheduled weekly/monthly reports**, each sent to a chosen list of admins (plus any other addresses). Preview, send now, and a log of what was sent. |
-| Settings | Demo mode, the health and safety wording, the screen name, email (SMTP) settings with a test button. |
+| Settings | Demo mode, signing in at any time, the two health and safety statements (members and visitors), the membership secretary's email address, the screen name, email (SMTP) settings with a test button. |
 | Admins | Add/remove admins, their email addresses for reports, change your password. |
 
 ### Email reports
@@ -37,19 +51,23 @@ A sign-in screen for a tablet, iPad or PC at the Shed entrance, with an admin ba
 - Each report is only ever sent once per session/period. Admins receive reports if they have an email address on the Admins page and are ticked on the report.
 - Reports need a timer on the server (see below). As a back-up, the sign-in screen also triggers the check every few minutes while it's switched on.
 
-## Test visitors
+## Test people
 
-Ten test visitors are added on first start (to be replaced when the membership list is imported):
+Ten made-up people are added on first start (to be replaced when the membership list is imported):
 
-| Sign in as | | Sign in as | |
+| Member sign in | | Member sign in | |
 |---|---|---|---|
-| Dave / 2AB | email on file | Steve / 9QE | email on file |
-| John / 7HQ | email on file | Paul / 5BU | |
-| John / 8LS | | Tony / 0AL | email on file |
-| Peter / 4DX | email on file | Colin / 3TW | |
-| Mike / 6JN | | Alan / 1WG | email on file |
+| Dave / 2AB | email, emergency contact | Steve / 9QE | volunteer, email |
+| John / 7HQ | email, emergency contact | Paul / 5BU | emergency contact with a medical note |
+| John / 8LS | emergency contact with a medical note | Tony / 0AL | email |
+| Peter / 4DX | email | Mike / 6JN | no email, no emergency contact |
 
-The emails are `@example.com` addresses, so nothing reaches a real person. Remove them on the Visitors page when you go live (their sign-ins can be deleted from the Sign-in log).
+| Visitor sign in | |
+|---|---|
+| Alan / GY1 1WG | returning visitor with email, address and emergency contact |
+| Colin / GY9 3TW | returning visitor with no emergency contact (he'll be asked for one) |
+
+The emails are `@example.com` addresses, so nothing reaches a real person. Remove them on the People page when you go live (their sign-ins can be deleted from the Sign-in log).
 
 ## Putting it on a web server
 

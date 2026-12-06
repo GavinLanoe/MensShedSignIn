@@ -44,7 +44,8 @@ function migrate(PDO $pdo): void
         emergency_name  TEXT NOT NULL DEFAULT '',
         emergency_phone TEXT NOT NULL DEFAULT '',
         emergency_note  TEXT NOT NULL DEFAULT '',
-        source      TEXT NOT NULL DEFAULT ''        -- 'kiosk' or 'kiosk-demo' if they added themselves at the screen
+        source      TEXT NOT NULL DEFAULT '',       -- 'kiosk' or 'kiosk-demo' if they added themselves at the screen
+        address     TEXT NOT NULL DEFAULT ''        -- postal address (without the postcode)
     );
     CREATE TABLE IF NOT EXISTS sessions (
         id           INTEGER PRIMARY KEY,
@@ -140,6 +141,7 @@ function migrate(PDO $pdo): void
     add_column($pdo, 'members', 'emergency_phone', "TEXT NOT NULL DEFAULT ''");
     add_column($pdo, 'members', 'emergency_note', "TEXT NOT NULL DEFAULT ''");
     add_column($pdo, 'members', 'source', "TEXT NOT NULL DEFAULT ''");
+    add_column($pdo, 'members', 'address', "TEXT NOT NULL DEFAULT ''");
     add_column($pdo, 'signins', 'person_type', "TEXT NOT NULL DEFAULT ''");
     add_column($pdo, 'signins', 'extra_session_id', 'INTEGER');
     add_column($pdo, 'signins', 'signout_time', "TEXT NOT NULL DEFAULT ''");
@@ -161,7 +163,7 @@ function default_settings(): array
         'site_name'      => "Men's Shed Guernsey",
         'demo_mode'      => '0',
         'demo_session_id'=> '0',
-        'reset_seconds'  => '10',
+        'reset_seconds'  => '15',
         'osk'            => '1',
         'any_time'       => '1',        // people can sign in and out outside session times too        // on-screen keyboard on the sign-in screen (and admin opened from it)
         'hs_title'       => 'Health and safety',
@@ -172,6 +174,14 @@ function default_settings(): array
             . "• I will not use machinery if I am unwell, tired, or have had alcohol or medication that could affect me.\n"
             . "• I know where the fire exits and the first aid kit are.\n"
             . "• I take part at my own risk and will follow any instructions from the volunteers on duty.",
+        'hs_visitor_title' => 'Health and safety for visitors',
+        'hs_visitor_text'  => "Welcome to the Shed. As a visitor, please confirm that:\n\n"
+            . "• I will not use any machinery, power tools or hand tools unless a volunteer has said I may and is with me.\n"
+            . "• I will stay out of marked work areas unless a volunteer is with me, and wear eye protection or ear defenders if asked.\n"
+            . "• I know where the fire exits and the first aid kit are, and will follow the volunteers' instructions in an emergency.\n"
+            . "• I will report any accident or near miss to a volunteer.\n"
+            . "• I visit at my own risk and will sign out when I leave.",
+        'membership_email' => '',       // membership secretary: told when someone changes their details at the screen
         'mail_mode'      => 'off',      // off | mail | smtp
         'mail_from'      => '',
         'mail_from_name' => "Men's Shed Guernsey",
@@ -215,10 +225,10 @@ function seed(PDO $pdo): void
 
     // Ten test people (to be replaced by the membership import).
     $m = $pdo->prepare('INSERT INTO members (first_name, last_name, postcode, email, member_type, notes, created_at,
-                        emergency_name, emergency_phone, emergency_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+                        emergency_name, emergency_phone, emergency_note, address) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     $now = date('Y-m-d H:i:s');
     foreach (test_visitors() as $t) {
-        $m->execute([$t[0], $t[1], $t[2], $t[3], $t[4], 'Test person', $now, $t[5], $t[6], $t[7]]);
+        $m->execute([$t[0], $t[1], $t[2], $t[3], $t[4], 'Test person', $now, $t[5], $t[6], $t[7], $t[8] ?? '']);
     }
     $set->execute(['seeded', $now]);
     $pdo->commit();
@@ -234,7 +244,7 @@ function starter_admins(): array
 
 function test_visitors(): array
 {
-    // first, last, postcode, email, type, emergency contact name, phone, note (all made up)
+    // first, last, postcode, email, type, emergency contact name, phone, note, address (all made up)
     return [
         ['Dave',  'Le Page',   'GY1 2AB', 'dave.lepage@example.com',    'member',  'Sue Le Page (wife)', '07781 000101', ''],
         ['John',  'Ogier',     'GY5 7HQ', 'john.ogier@example.com',     'member',  'Mark Ogier (son)', '07781 000102', ''],
@@ -244,8 +254,8 @@ function test_visitors(): array
         ['Steve', 'Tostevin',  'GY7 9QE', 'steve.tostevin@example.com', 'volunteer', 'Karen Tostevin (wife)', '07781 000106', ''],
         ['Paul',  'Le Prevost','GY3 5BU', '',                           'member',  'Linda Le Prevost (wife)', '07781 000107', 'Heart condition: GTN spray in his bag'],
         ['Tony',  'De Garis',  'GY8 0AL', 'tony.degaris@example.com',   'member',  'Rob De Garis (brother)', '07781 000108', ''],
-        ['Colin', 'Bichard',   'GY9 3TW', '',                           'visitor', '', '', ''],
-        ['Alan',  'Falla',     'GY1 1WG', 'alan.falla@example.com',     'visitor', 'Jean Falla (wife)', '07781 000110', ''],
+        ['Colin', 'Bichard',   'GY9 3TW', '',                           'visitor', '', '', '', '3 Les Bas Courtils, St Sampson'],
+        ['Alan',  'Falla',     'GY1 1WG', 'alan.falla@example.com',     'visitor', 'Jean Falla (wife)', '07781 000110', '', '12 Rue du Pré, St Peter Port'],
     ];
 }
 

@@ -56,7 +56,7 @@ const smtp = net.createServer((sock) => {
     sql('SELECT 1');
     php(path.join(ROOT, 'tools/create_admin.php'), 'gavin', 'gavin@example.com');
     sql("UPDATE settings SET value = ? WHERE key = 'mail_mode'", ['smtp']);
-    for (const [k, v] of [['mail_from', 'shed@example.com'], ['smtp_host', '127.0.0.1'], ['smtp_port', String(SMTP_PORT)], ['smtp_secure', 'none'], ['reset_seconds', '30'], ['osk', '0']])
+    for (const [k, v] of [['mail_from', 'shed@example.com'], ['smtp_host', '127.0.0.1'], ['smtp_port', String(SMTP_PORT)], ['smtp_secure', 'none'], ['reset_seconds', '30'], ['osk', '0'], ['membership_email', 'members@example.com']])
       sql('UPDATE settings SET value = ? WHERE key = ?', [v, k]);
     const today = Number(php('-r', "echo date('N');"));
     sql("UPDATE sessions SET weekday = ?, start_time = '00:00', end_time = '23:59' WHERE name LIKE 'Saturday%'", [today]);
@@ -98,6 +98,19 @@ const smtp = net.createServer((sock) => {
     await shot('2-food');
     await kiosk.click('text=Bacon on toast');
     await kiosk.waitForSelector('#s-hs:not([hidden])');
+    check((await kiosk.textContent('#hs-title')) === 'Health and safety', 'members see the members\' health and safety statement');
+    check((await kiosk.textContent('#contact-box')).includes('Sue Le Page (wife), 07781 000101'), 'the health and safety screen shows their emergency contact to check');
+    await kiosk.click('#contact-edit');
+    await kiosk.waitForSelector('#s-contact:not([hidden])');
+    check((await kiosk.inputValue('#c-name')) === 'Sue Le Page (wife)', 'Change opens their emergency contact, filled in');
+    await kiosk.fill('#c-phone', '');
+    await kiosk.click('#f-contact button');
+    await kiosk.waitForFunction(() => document.getElementById('contact-error').textContent.length > 0);
+    check(true, 'an emergency contact needs a phone number');
+    await kiosk.fill('#c-phone', '07781 222333');
+    await kiosk.click('#f-contact button');
+    await kiosk.waitForSelector('#s-hs:not([hidden])');
+    check((await kiosk.textContent('#contact-show')).includes('07781 222333'), 'the new emergency contact shows on the health and safety screen');
     check((await kiosk.textContent('#email-label')).includes('d••'), 'email offer shows a masked address');
     await kiosk.click('#want-email');
     await shot('3-health-and-safety');
@@ -111,6 +124,11 @@ const smtp = net.createServer((sock) => {
     await shot('4-done');
     await new Promise((r) => setTimeout(r, 400));
     check(mails.some((m) => m.to[0] === 'dave.lepage@example.com' && m.body.includes('Bacon on toast') && m.body.includes('health and safety')), 'confirmation email reached Dave');
+    check(sql("SELECT emergency_phone FROM members WHERE first_name = 'Dave'")[0].emergency_phone === '07781 222333', 'the changed emergency contact is saved');
+    const ms = mails.find((m) => m.to[0] === 'members@example.com');
+    check(ms && ms.body.includes('Dave Le Page') && ms.body.includes('was: 07781 000101') && ms.body.includes('now: 07781 222333'),
+      'the membership secretary is emailed the old and new details');
+    check(await kiosk.isVisible('#done-remind') && (await kiosk.textContent('#done-remind')).includes('sign out'), 'the confirmation reminds them to sign out when they leave');
 
     // Dave again: already signed in
     await kiosk.click('#s-done [data-cancel]');
@@ -130,35 +148,48 @@ const smtp = net.createServer((sock) => {
     await kiosk.click('.choice.none');
     await kiosk.waitForSelector('#s-hs:not([hidden])');
     check(!(await kiosk.isVisible('#email-block')), 'someone with no email address on file is not offered an email');
+    check((await kiosk.textContent('#contact-show')).includes('None recorded'), 'someone with no emergency contact is asked to add one');
     await kiosk.click('#agree'); await kiosk.click('#confirm');
     await kiosk.waitForSelector('#s-done:not([hidden])');
     check(sql("SELECT food_choice, person_type FROM signins WHERE member_name LIKE 'Mike%'")[0].food_choice === '', 'Mike chose no food');
     check(sql("SELECT person_type FROM signins WHERE member_name LIKE 'Mike%'")[0].person_type === 'member', 'sign-ins record Member or Visitor');
 
-    // A new visitor: not on the list, so the screen asks for a few more details and adds them.
+    // A new visitor: first name and full postcode, then their details, then the visitors' health and safety notice.
     await kiosk.click('#s-done [data-cancel]');
     await choose('visitor');
+    check((await kiosk.textContent('#pc-label')) === 'Your postcode', 'visitors are asked for their full postcode');
     await kiosk.fill('#first', 'nora'); await kiosk.fill('#pc', '7xy'); await kiosk.click('#f-login button');
-    await kiosk.waitForSelector('#s-new:not([hidden])');
-    check((await kiosk.textContent('#s-new h1')).includes('Nora'), 'a new visitor is welcomed and asked for more details');
-    await kiosk.click('#f-new button');
-    check((await kiosk.textContent('#new-error')).includes('surname'), 'a new visitor must give a surname');
-    await kiosk.fill('#last', 'le page'); await kiosk.fill('#ename', 'bob le page'); await kiosk.fill('#ephone', 'call him');
-    await kiosk.click('#f-new button');
-    await kiosk.waitForFunction(() => document.getElementById('new-error').textContent.includes('phone'));
+    check((await errorText()).includes('full postcode'), 'just the last 3 characters is not enough for a visitor');
+    await kiosk.fill('#pc', 'gy77xy'); await kiosk.click('#f-login button');
+    await kiosk.waitForSelector('#s-vform:not([hidden])');
+    check((await kiosk.inputValue('#v-first')) === 'Nora' && (await kiosk.inputValue('#v-postcode')) === 'GY7 7XY', 'a new visitor gets the details form, with name and postcode filled in');
+    await kiosk.click('#f-vform button');
+    await kiosk.waitForFunction(() => document.getElementById('vform-error').textContent.length > 0);
+    check((await kiosk.textContent('#vform-error')).includes('surname, address'), 'surname and address are needed');
+    await kiosk.fill('#v-last', 'le page'); await kiosk.fill('#v-address', '1 rue de la lande, castel');
+    await kiosk.click('#f-vform button');
+    await kiosk.waitForFunction(() => document.getElementById('vform-error').textContent.includes('emergency'));
+    check(true, 'visitors must give an emergency contact');
+    await kiosk.fill('#v-ename', 'bob le page (husband)'); await kiosk.fill('#v-ephone', 'call him');
+    await kiosk.click('#f-vform button');
+    await kiosk.waitForFunction(() => document.getElementById('vform-error').textContent.includes('phone'));
     check(true, 'a nonsense emergency phone number is refused');
-    await kiosk.fill('#ephone', '07781 123456');
+    await kiosk.fill('#v-ephone', '07781 123456');
     await shot('5-new-visitor');
-    await kiosk.click('#f-new button');
+    await kiosk.click('#f-vform button');
     await kiosk.waitForSelector('#s-food:not([hidden])');
     await kiosk.click('.choice.none');
-    check(!(await kiosk.isVisible('#email-block')), 'new visitors are not offered an email');
+    await kiosk.waitForSelector('#s-hs:not([hidden])');
+    check((await kiosk.textContent('#hs-title')) === 'Health and safety for visitors' && (await kiosk.textContent('#hs-text')).includes('not use any machinery'),
+      'visitors see their own health and safety notice');
+    check(!(await kiosk.isVisible('#contact-box')), 'visitors are not asked about their emergency contact twice');
+    check(!(await kiosk.isVisible('#email-block')), 'no email offered to a visitor who gave no address');
     await kiosk.click('#agree'); await kiosk.click('#confirm');
     await kiosk.waitForSelector('#s-done:not([hidden])');
     const nora = sql("SELECT * FROM members WHERE first_name = 'Nora'");
-    check(nora.length === 1 && nora[0].last_name === 'Le Page' && nora[0].member_type === 'visitor' && nora[0].postcode === '7XY'
-      && nora[0].emergency_name === 'Bob Le Page' && nora[0].emergency_phone === '07781 123456' && nora[0].source === 'kiosk',
-      'the new visitor is added to the list with their emergency contact');
+    check(nora.length === 1 && nora[0].last_name === 'Le Page' && nora[0].member_type === 'visitor' && nora[0].postcode === 'GY7 7XY'
+      && nora[0].address === '1 Rue de la Lande, Castel' && nora[0].emergency_name === 'Bob Le Page (husband)' && nora[0].emergency_phone === '07781 123456'
+      && nora[0].source === 'kiosk', 'the new visitor is stored with address and emergency contact');
     check(sql("SELECT person_type FROM signins WHERE member_name = 'Nora Le Page'")[0].person_type === 'visitor', 'and signed in as a visitor');
 
     // Signing out
@@ -174,14 +205,48 @@ const smtp = net.createServer((sock) => {
     await choose('signout');
     await kiosk.fill('#first', 'Nora'); await kiosk.fill('#pc', '7XY'); await kiosk.click('#f-login button');
     check((await errorText()).includes('not signed in'), 'signing out twice says you are not signed in');
-    // Nora comes back: found straight away this time
+    check(!(await kiosk.isVisible('#done-remind')), 'no sign-out reminder after signing out');
+    // Nora comes back: her details are shown to confirm, and she adds an email address.
     await kiosk.click('#s-login [data-cancel]');
     await choose('visitor');
-    await kiosk.fill('#first', 'Nora'); await kiosk.fill('#pc', '7XY'); await kiosk.click('#f-login button');
+    await kiosk.fill('#first', 'Nora'); await kiosk.fill('#pc', 'GY7 7XY'); await kiosk.click('#f-login button');
+    await kiosk.waitForSelector('#s-vcheck:not([hidden])');
+    const vlist = await kiosk.textContent('#vcheck-list');
+    check(vlist.includes('1 Rue de la Lande, Castel') && vlist.includes('Bob Le Page (husband), 07781 123456') && vlist.includes('None given'),
+      'a returning visitor is shown their details, with their emergency contact, to confirm');
+    await shot('6-returning-visitor');
+    await kiosk.click('#vcheck-change');
+    await kiosk.waitForSelector('#s-vform:not([hidden])');
+    check((await kiosk.inputValue('#v-ename')) === 'Bob Le Page (husband)', 'Change my details opens the form filled in');
+    await kiosk.fill('#v-email', 'nora@example.com');
+    mails.length = 0;
+    await kiosk.click('#f-vform button');
     await kiosk.waitForSelector('#s-food:not([hidden])');
-    check(true, 'a returning visitor is found without asking for details again');
+    await kiosk.click('.choice.none');
+    check(await kiosk.isVisible('#email-block'), 'now she has an email address she is offered a confirmation');
+    await kiosk.click('#agree'); await kiosk.click('#confirm');
+    await kiosk.waitForSelector('#s-done:not([hidden])');
+    await new Promise((r) => setTimeout(r, 400));
+    check(sql("SELECT email FROM members WHERE first_name = 'Nora'")[0].email === 'nora@example.com', 'the corrected details are saved');
+    check(mails.some((m) => m.to[0] === 'members@example.com' && m.body.includes('Nora Le Page (Visitor)') && m.body.includes('now: nora@example.com')),
+      'and the membership secretary is told');
+    // Alan, a returning visitor who presses Yes
+    await kiosk.click('#s-done [data-cancel]');
+    await choose('visitor');
+    await kiosk.fill('#first', 'Alan'); await kiosk.fill('#pc', 'GY1 1WG'); await kiosk.click('#f-login button');
+    await kiosk.waitForSelector('#s-vcheck:not([hidden])');
+    mails.length = 0;
+    await kiosk.click('#vcheck-yes');
+    await kiosk.waitForSelector('#s-food:not([hidden])');
     await kiosk.click('.choice.none'); await kiosk.click('#agree'); await kiosk.click('#confirm');
     await kiosk.waitForSelector('#s-done:not([hidden])');
+    await new Promise((r) => setTimeout(r, 300));
+    check(!mails.some((m) => m.to[0] === 'members@example.com'), 'confirming unchanged details sends no email to the membership secretary');
+    await kiosk.click('#s-done [data-cancel]');
+    await choose('signout');
+    await kiosk.fill('#first', 'Alan'); await kiosk.fill('#pc', '1WG'); await kiosk.click('#f-login button');
+    await kiosk.waitForSelector('#s-done:not([hidden])');
+    check((await kiosk.textContent('#done-title')).includes('Goodbye, Alan'), 'visitors sign out with the last 3 characters of their postcode too');
     await kiosk.click('#s-done [data-cancel]');
 
     // Outside session times: closed if "any time" is switched off, open (no session) if on.
@@ -196,6 +261,7 @@ const smtp = net.createServer((sock) => {
     const r = await kiosk.evaluate(() => fetch('api.php?action=lookup', { method: 'POST', body: JSON.stringify({ first_name: 'Dave', postcode: '2AB' }) }).then((x) => x.json()));
     check(r.error === 'closed', 'the server also refuses sign-ins when closed');
     sql("UPDATE settings SET value = '1' WHERE key = 'any_time'");
+    sql("UPDATE settings SET value = '5' WHERE key = 'reset_seconds'");
     await kiosk.reload();
     await home();
     check(await kiosk.isVisible('#home-open'), 'with "any time" on (the default), people can sign in outside the session times');
@@ -206,6 +272,8 @@ const smtp = net.createServer((sock) => {
     await kiosk.click('#agree'); await kiosk.click('#confirm');
     await kiosk.waitForSelector('#s-done:not([hidden])');
     check(sql("SELECT session_name FROM signins WHERE member_name = 'John Mahy'")[0].session_name === 'Outside session times', 'recorded as "Outside session times"');
+    check((await kiosk.textContent('#done-count')).includes('15 seconds'), 'the sign-in confirmation stays up for 15 seconds');
+    sql("UPDATE settings SET value = '30' WHERE key = 'reset_seconds'");
     await kiosk.click('#s-done [data-cancel]');
 
     // Demo mode
@@ -261,8 +329,8 @@ const smtp = net.createServer((sock) => {
     // Reports
     await admin.goto(BASE + '/admin/?p=reports&group=week');
     const tiles = await admin.$$eval('.tile b', (b) => b.map((x) => x.textContent));
-    check(tiles[0] === '4' && tiles[1] === '4', 'report counts 4 real visits by 4 people (demo excluded, Nora once): ' + tiles.join(','));
-    check((await admin.textContent('.tiles')).includes('3 members, 1 visitor'), 'report splits members and visitors');
+    check(tiles[0] === '5' && tiles[1] === '5', 'report counts 5 real visits by 5 people (demo excluded, Nora once): ' + tiles.join(','));
+    check((await admin.textContent('.tiles')).includes('3 members, 2 visitors'), 'report splits members and visitors');
     if (SHOTS) await admin.screenshot({ path: path.join(SHOTS, '6-reports.png'), fullPage: true });
     const csvResp = await admin.request.get(BASE + '/admin/?p=reports&group=month&csv=1');
     check((await csvResp.text()).includes('Visits'), 'report downloads as CSV');
@@ -275,7 +343,7 @@ const smtp = net.createServer((sock) => {
     check(sql('SELECT report_admin_ids, report_extra_emails FROM sessions WHERE id = 2')[0].report_extra_emails === 'chair@example.com', 'session report recipients saved (bad address dropped)');
     await admin.click('button:has-text("Preview the last report")');
     const prev = await admin.textContent('pre.preview');
-    check(prev.includes('People signed in: 3 (2 members, 1 visitor)') && prev.includes('Dave Le Page') && prev.includes('Nora Le Page (visitor)') && prev.includes('Bacon on toast: 1'),
+    check(prev.includes('People signed in: 4 (2 members, 2 visitors)') && prev.includes('Dave Le Page') && prev.includes('Nora Le Page (visitor)') && prev.includes('Bacon on toast: 1'),
       'session report preview has numbers, members and visitors, names and food');
     // Weekly report due now
     sql("UPDATE scheduled_reports SET send_day = ?, send_time = '00:00', report_admin_ids = ? WHERE frequency = 'weekly'", [today, String(gavinId)]);
@@ -372,17 +440,17 @@ const smtp = net.createServer((sock) => {
     await home(tp);
     await tp.tap('[data-mode=visitor]');
     await tp.waitForSelector('#s-login:not([hidden])');
-    await typeKeys('zed'); await tap('{enter}'); await typeKeys('1aa'); await tap('{enter}');
-    await tp.waitForSelector('#s-new:not([hidden])');
-    check(await tp.evaluate(() => document.activeElement.id) === 'last' && await tp.isVisible('.osk'), 'new visitor screen opens with the keyboard on the surname box');
-    await tp.tap('#ephone');
+    await typeKeys('zed'); await tap('{enter}'); await typeKeys('gy11aa'); await tap('{enter}');
+    await tp.waitForSelector('#s-vform:not([hidden])');
+    check(await tp.evaluate(() => document.activeElement.id) === 'v-last' && await tp.isVisible('.osk'), 'new visitor form opens with the keyboard on the surname box');
+    await tp.tap('#v-ephone');
     check(await tp.isVisible('.osk-key[data-k="+"]') && !(await tp.isVisible('.osk-key[data-k="q"]')), 'the phone number box gets a number pad');
     await typeKeys('07781'); await tap('{space}'); await typeKeys('1');
-    check((await tp.inputValue('#ephone')) === '07781 1', 'typing a phone number on it: ' + await tp.inputValue('#ephone'));
+    check((await tp.inputValue('#v-ephone')) === '07781 1', 'typing a phone number on it: ' + await tp.inputValue('#v-ephone'));
     await tap('{hide}');
     check(!(await tp.isVisible('.osk')), 'Hide puts the keyboard away');
-    check(await tp.isVisible('#s-new'), 'tapping Hide does not also press the button underneath it');
-    await tp.tap('#s-new [data-cancel]');
+    check(await tp.isVisible('#s-vform'), 'tapping Hide does not also press the button underneath it');
+    await tp.tap('#s-vform [data-cancel]');
     // Admin via the lobby button gets the keyboard; admin elsewhere doesn't.
     await tp.goto(BASE + '/admin/?from=kiosk');
     await tp.tap('input[name=username]');
