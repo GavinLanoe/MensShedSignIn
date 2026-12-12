@@ -105,6 +105,7 @@
       extra_start: 'In the real system this starts an extra session.',
       extra_end: 'In the real system this ends the extra session.',
       membership: 'In the real system this saves the membership secretary\'s address.',
+      screen: 'In the real system this saves who they are in People and their photo for the lobby screen.',
     };
     toast((messages[action] || 'In the real system this would be saved.') + ' Nothing is changed in the preview.');
   }, true);

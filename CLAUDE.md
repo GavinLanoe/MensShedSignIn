@@ -12,6 +12,9 @@ Plain British English in anything the site shows; readers are not technical.
   emergency contact, and get the separate visitors' H&S text. Changes made at the screen are emailed to `membership_email`.
   Sign-out uses first name + last 3 of postcode. `kiosk_state()` picks scheduled session > extra session > "Outside session times" (setting `any_time`).
 - Who's here = today's sign-ins with `signout_time = ''`. Emergency contact details are admin-only.
+- Committee bar on the lobby screen: `committee_in()` = admins with `on_screen = 1` whose `member_id` person is in Who's here.
+  Only first names and photos go to the screen. Photos are small square JPEGs in `admins.photo` (so backups include them),
+  served by `api.php?action=photo` only for admins shown on the screen.
 - Reports are sent once per session/period (`report_log` unique key). `run_due_reports()` is safe to call any time.
 - Test: `ADMIN_PASSWORD=testpassword123 node tests/e2e.js` (uses its own temporary database via `SHED_DB_PATH`).
 - Starter admins (chair, secretary, treasurer, shedmanager) are seeded in `lib/db.php` with the simple shared password `shed2026` (owner's choice: the site is only on the Shed's network) and `starter_password = 1`; the Admins page nags until they're changed.

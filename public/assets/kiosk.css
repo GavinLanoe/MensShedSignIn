@@ -148,3 +148,18 @@ input.pc.full { max-width: 320px; }
 
 .remind { font-size: 28px; background: #fdf5e6; border: 2px solid #e8a33d; border-radius: var(--radius); padding: 14px 18px; }
 @media (max-width: 600px) { .pair { grid-template-columns: 1fr; } .details { grid-template-columns: 1fr; gap: 2px; } .details dd { margin-bottom: 8px; } }
+
+/* Committee members in the building (start and thank-you screens) */
+.committee {
+  display: flex; align-items: center; justify-content: center; gap: 22px; flex-wrap: wrap;
+  background: #e4eee6; border-bottom: 3px solid var(--green-2); padding: 10px 24px;
+}
+.committee-label { margin: 0; color: var(--green); font-size: 18px; font-weight: 700; line-height: 1.2; text-align: right; }
+.committee-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px 26px; }
+.committee-list li { display: flex; align-items: center; gap: 10px; font-size: 24px; }
+.committee-list .face {
+  width: 60px; height: 60px; border-radius: 50%; overflow: hidden; flex: none;
+  background: var(--green-2); color: #fff; border: 3px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,.2);
+  display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 700;
+}
+.committee-list .face img { width: 100%; height: 100%; object-fit: cover; }

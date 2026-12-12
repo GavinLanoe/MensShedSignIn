@@ -9,6 +9,7 @@ shots = [
  ("person", "A person's record", "Name, address, postcode, email, phone, member or visitor, and the emergency contact with a note for first aiders."),
  ("session", "Sessions and food", "Opening days and times, whether food is offered and the food choices, and who gets the report when the session closes."),
  ("reports", "Footfall reports", "Visits, different people (members and visitors), sessions held and first visits, by week, month or day, for any dates. Download as a spreadsheet."),
+ ("admins", "Committee on the screen", "On the Admins page each committee member is linked to their own record and can have a photo. While they are signed in, their first name and photo show in a bar on the lobby screen, so people know who is in charge."),
  ("settings", "Settings", "Demo mode, signing in at any time, the two health and safety statements, the membership secretary's email, the on-screen keyboard and the email set-up."),
 ]
 slides = "".join(f'''
@@ -110,7 +111,7 @@ footer{{padding:22px max(5vw,16px);color:var(--muted);font-size:15px}}
       <div class="step"><span class="n">3</span><h3>Visitors' rules</h3><p>A separate health and safety notice for visitors, who may not be allowed to use the machinery.</p></div>
       <div class="step"><span class="n">4</span><h3>Sign out</h3><p>Everyone presses <b>Sign out</b> when they leave, with their first name and postcode ending.</p></div>
     </div>
-    <div class="facts"><span>Changed details are emailed to the membership secretary</span><span>Extra sessions started by a volunteer</span><span>Signing in at any time, if wanted</span><span>Email confirmation only for people with an email address</span><span>Demo mode for practice, not counted</span></div>
+    <div class="facts"><span>Committee members in the building shown on the screen, with their photo</span><span>Changed details are emailed to the membership secretary</span><span>Extra sessions started by a volunteer</span><span>Signing in at any time, if wanted</span><span>Email confirmation only for people with an email address</span><span>Demo mode for practice, not counted</span></div>
   </div>
 </section>
 
@@ -168,7 +169,7 @@ footer{{padding:22px max(5vw,16px);color:var(--muted);font-size:15px}}
       <li><b>Health and safety wording.</b> <span>The statements for members and for visitors are placeholders and need the Shed's own text.</span></li>
       <li><b>Sessions and breakfast.</b> <span>Confirm the days, opening times and food choices.</span></li>
       <li><b>Who gets reports.</b> <span>After each session, weekly, monthly, and whether names are included.</span></li>
-      <li><b>Admins.</b> <span>Which volunteers get an admin login.</span></li>
+      <li><b>Admins.</b> <span>Which volunteers get an admin login, and a photo of each committee member for the screen (each person's choice).</span></li>
       <li><b>Privacy.</b> <span>A short notice for members, and how long visit records are kept.</span></li>
       <li><b>The PC.</b> <span>A touch-screen PC running Windows 10 or 11 <b>Pro</b>, needed for the locked kiosk mode.</span></li>
       <li><b>Membership list.</b> <span>Who provides it, as a spreadsheet, for importing.</span></li>

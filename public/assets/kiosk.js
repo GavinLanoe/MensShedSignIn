@@ -32,6 +32,7 @@
 
   function show(id) {
     document.querySelectorAll('.screen').forEach((s) => { s.hidden = s.id !== id; });
+    paintCommittee(id);
     clearTimeout(doneTimer);
     document.querySelectorAll('.who').forEach((el) => { el.textContent = person ? person.first_name : ''; });
     window.scrollTo(0, 0);
@@ -58,6 +59,38 @@
       : '';
   }
 
+  // The bar of committee members in the building: on the start and thank-you screens only.
+  let committeeKey = '';
+  function paintCommittee(where) {
+    const list = (status && status.committee) || [];
+    const key = JSON.stringify(list);
+    if (key !== committeeKey) {
+      committeeKey = key;
+      const ul = $('committee-list');
+      ul.textContent = '';
+      list.forEach((c) => {
+        const li = document.createElement('li');
+        const face = document.createElement('span');
+        face.className = 'face';
+        if (c.photo) {
+          const img = document.createElement('img');
+          img.alt = '';
+          img.src = c.photo;
+          img.onerror = () => { img.remove(); face.textContent = c.first_name.charAt(0); };
+          face.appendChild(img);
+        } else {
+          face.textContent = c.first_name.charAt(0);
+        }
+        const name = document.createElement('b');
+        name.textContent = c.first_name;
+        li.append(face, name);
+        ul.appendChild(li);
+      });
+    }
+    where = where || current();
+    $('committee').hidden = !list.length || (where !== 's-home' && where !== 's-done');
+  }
+
   async function refresh() {
     try {
       status = await api('status');
@@ -67,6 +100,7 @@
     $('demo-banner').hidden = !status.demo;
     $('site-name').textContent = status.site_name;
     paintHome();
+    paintCommittee();
     const where = current();
     // Sign-in has closed part-way through: back to the start (signing out still works).
     if (!status.open && (where === 's-vcheck' || where === 's-vform' || where === 's-contact' || where === 's-food' || where === 's-hs' || (where === 's-login' && mode !== 'signout'))) reset();
@@ -130,6 +164,7 @@
         document.activeElement && document.activeElement.blur();
         person = r;
         done('Goodbye, ' + r.first_name + '. You are signed out.', 'You signed in at ' + r.time_in + ' and out at ' + r.time_out + '. Thank you for coming!', '', 'out');
+        refresh(); // the committee bar may have changed
         return;
       }
       const r = await api('lookup', { first_name: first, postcode: pc, kind: mode });
@@ -311,6 +346,7 @@
       else if (r.email === 'not_sent') emailNote = 'Sorry, we could not send your email this time, but you are signed in.';
       done('Thank you, ' + r.first_name + '. You are signed in!',
         'Signed in at ' + r.time + '.' + (r.food_choice ? ' Enjoy your ' + r.food_choice.toLowerCase() + '!' : ''), emailNote, 'in');
+      refresh(); // the committee bar may have changed
     } catch (e) {
       $('hs-error').textContent = 'Could not reach the server. Please try again, or ask a volunteer.';
     } finally {

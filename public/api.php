@@ -1,5 +1,5 @@
 <?php
-// The kiosk's API. Actions: status, lookup, details (visitors), contact (emergency contact), complete, signout, cancel. All answers are JSON.
+// The kiosk's API. Actions: status, photo (committee bar), lookup, details (visitors), contact (emergency contact), complete, signout, cancel. All answers are JSON.
 declare(strict_types=1);
 require dirname(__DIR__) . '/lib/bootstrap.php';
 require dirname(__DIR__) . '/lib/reports.php';
@@ -20,6 +20,24 @@ try {
                 maybe_run_due_reports();
             });
             json_out(status_payload());
+
+        case 'photo':
+            // A committee member's photo for the bar on the lobby screen (only for those shown there).
+            $q = db()->prepare('SELECT photo FROM admins WHERE id = ? AND on_screen = 1 AND photo IS NOT NULL');
+            $q->execute([(int)($_GET['id'] ?? 0)]);
+            $img = $q->fetchColumn();
+            $info = is_string($img) ? @getimagesizefromstring($img) : false;
+            if (!$info) {
+                http_response_code(404);
+                exit;
+            }
+            header('Content-Type: ' . $info['mime']);
+            header('X-Content-Type-Options: nosniff');
+            header('Cache-Control: max-age=86400'); // the address changes when the photo does
+            header_remove('Pragma');
+            header_remove('Expires');
+            echo $img;
+            exit;
 
         case 'lookup':
             // Members: first name + last 3 characters of the postcode. Visitors: first name + full postcode.
@@ -447,5 +465,6 @@ function status_payload(): array
         ] : null,
         'reset_seconds' => max(3, (int)setting('reset_seconds')),
         'now' => date('H:i'),
+        'committee' => committee_in($state['demo']),
     ];
 }

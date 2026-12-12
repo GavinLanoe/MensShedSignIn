@@ -119,3 +119,28 @@ function session_label(array $s): string
 {
     return $s['name'] . ' (' . weekday_name((int)$s['weekday']) . ' ' . $s['start_time'] . '–' . $s['end_time'] . ')';
 }
+
+/**
+ * Committee members in the building: admins linked to a person in People who is signed in now (and not signed out),
+ * for the bar on the lobby screen. First names and photo addresses only.
+ */
+function committee_in(bool $demo): array
+{
+    $q = db()->prepare("SELECT a.id, a.photo_at, a.photo IS NOT NULL AS has_photo, m.id AS member_id, m.first_name
+        FROM admins a JOIN members m ON m.id = a.member_id
+        WHERE a.on_screen = 1 AND EXISTS (SELECT 1 FROM signins s WHERE s.member_id = m.id AND s.signin_date = ?
+            AND s.signout_time = ''" . ($demo ? '' : ' AND s.demo = 0') . ")
+        ORDER BY m.first_name COLLATE NOCASE, m.last_name COLLATE NOCASE, has_photo DESC, a.id");
+    $q->execute([date('Y-m-d')]);
+    $out = [];
+    foreach ($q->fetchAll() as $r) {
+        if (isset($out[$r['member_id']])) {
+            continue; // two admin accounts for the same person: show them once
+        }
+        $out[$r['member_id']] = [
+            'first_name' => $r['first_name'],
+            'photo' => $r['has_photo'] ? 'api.php?action=photo&id=' . (int)$r['id'] . '&v=' . rawurlencode($r['photo_at']) : '',
+        ];
+    }
+    return array_values($out);
+}

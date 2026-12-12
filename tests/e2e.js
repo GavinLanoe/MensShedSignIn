@@ -400,6 +400,57 @@ const smtp = net.createServer((sock) => {
     await admin.click('button:has-text("Sign everyone out")');
     check(sql("SELECT COUNT(*) n FROM signins WHERE signout_time = '' AND demo = 0")[0].n === 0, '"Sign everyone out" clears the list at the end of the day');
 
+    // Committee members in the building: an admin linked to their People record, with a photo
+    const steveId = sql("SELECT id FROM members WHERE first_name = 'Steve'")[0].id;
+    const pic = path.join(tmp, 'face.png');
+    await admin.screenshot({ path: pic, clip: { x: 0, y: 0, width: 300, height: 200 } });
+    await admin.goto(BASE + '/admin/?p=admins');
+    const card = admin.locator('form.committee-card:has(h3:text-is("gavin"))');
+    await card.locator('select[name=member_id]').selectOption(String(steveId));
+    await card.locator('input[type=file]').setInputFiles(pic);
+    await admin.waitForFunction(() => [...document.querySelectorAll('input[name=photo_data]')].some((i) => i.value.startsWith('data:image/jpeg')));
+    check(await card.locator('[data-face] img').count() === 1, 'a chosen photo is shown straight away on the Admins page');
+    await card.locator('button:has-text("Save")').click();
+    const g = sql("SELECT member_id, on_screen, length(photo) n, photo_at FROM admins WHERE username = 'gavin'")[0];
+    check(g.member_id === steveId && g.on_screen === 1 && g.n > 1000, 'an admin can be linked to their People record and given a photo');
+    const photoRes = await admin.request.get(BASE + '/api.php?action=photo&id=' + gavinId);
+    const dims = php('-r', 'echo json_encode(getimagesizefromstring(base64_decode($argv[1])));', (await photoRes.body()).toString('base64'));
+    check(photoRes.headers()['content-type'] === 'image/jpeg' && JSON.parse(dims)[0] === 200 && JSON.parse(dims)[1] === 200,
+      'the photo is cropped to a square JPEG: ' + dims);
+    await kiosk.reload();
+    await home();
+    check(await kiosk.isHidden('#committee'), 'no committee bar while no committee member is signed in');
+    await choose('member');
+    check(await kiosk.isHidden('#committee'), 'the bar is not shown on the sign-in form');
+    await kiosk.fill('#first', 'Steve'); await kiosk.fill('#pc', '9QE'); await kiosk.click('#f-login button');
+    await kiosk.waitForSelector('#s-food:not([hidden]), #s-hs:not([hidden])');
+    if (await kiosk.isVisible('#s-food')) await kiosk.click('text=No food');
+    await kiosk.waitForSelector('#s-hs:not([hidden])');
+    await kiosk.click('#agree'); await kiosk.click('#confirm');
+    await kiosk.waitForSelector('#s-done:not([hidden])');
+    await kiosk.waitForSelector('#committee:not([hidden])');
+    check((await kiosk.textContent('#committee')).includes('Steve'), 'once a committee member signs in, their first name is in the bar');
+    await kiosk.waitForFunction(() => { const i = document.querySelector('#committee img'); return i && i.complete && i.naturalWidth > 0; });
+    check(true, 'and their photo shows');
+    await shot('5-committee');
+    await kiosk.click('#s-done [data-cancel]');
+    await home();
+    check(await kiosk.isVisible('#committee'), 'the bar stays on the start screen');
+    sql("UPDATE admins SET on_screen = 0 WHERE username = 'gavin'");
+    check(JSON.parse(await (await admin.request.get(BASE + '/api.php?action=status')).text()).committee.length === 0
+      && (await admin.request.get(BASE + '/api.php?action=photo&id=' + gavinId)).status() === 404,
+      'an admin can be left off the screen (and their photo is not served)');
+    sql("UPDATE admins SET on_screen = 1 WHERE username = 'gavin'");
+    await choose('signout');
+    await kiosk.fill('#first', 'Steve'); await kiosk.fill('#pc', '9QE'); await kiosk.click('#f-login button');
+    await kiosk.waitForSelector('#s-done:not([hidden])');
+    await kiosk.waitForSelector('#committee', { state: 'hidden' });
+    check(true, 'when they sign out they leave the bar');
+    await admin.goto(BASE + '/admin/?p=admins');
+    await card.locator('input[name=remove_photo]').check();
+    await card.locator('button:has-text("Save")').click();
+    check(sql("SELECT photo IS NULL p FROM admins WHERE username = 'gavin'")[0].p === 1, 'a photo can be removed');
+
     // Web timer address
     const key = sql("SELECT value FROM settings WHERE key = 'cron_key'")[0].value;
     check((await (await admin.request.get(BASE + '/cron.php?key=nope')).status()) === 403, 'timer address needs the secret key');

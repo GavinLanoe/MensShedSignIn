@@ -32,8 +32,8 @@ function head(string $title, bool $nav = true): void
         . '<meta name="viewport" content="width=device-width, initial-scale=1">'
         . '<title>' . h($title) . ' – ' . h($site) . ' admin</title>'
         . '<link rel="icon" href="../assets/icon.svg" type="image/svg+xml">'
-        . '<link rel="stylesheet" href="../assets/admin.css?v=3">'
-        . '<script src="../assets/admin.js?v=3" defer></script>';
+        . '<link rel="stylesheet" href="../assets/admin.css?v=4">'
+        . '<script src="../assets/admin.js?v=4" defer></script>';
     $kiosk = !empty($_SESSION['from_kiosk']);
     $osk = $kiosk && setting('osk') !== '0';
     if ($osk) {
@@ -978,6 +978,31 @@ function page_admins(): void
                 db()->prepare('UPDATE admins SET email = ? WHERE id = ?')->execute([$e, (int)($_POST['id'] ?? 0)]);
                 flash('Email address saved.');
             }
+        } elseif ($act === 'screen') {
+            $id = (int)($_POST['id'] ?? 0);
+            $mid = (int)($_POST['member_id'] ?? 0);
+            if ($mid) {
+                $q = db()->prepare("SELECT id FROM members WHERE id = ? AND member_type != 'visitor'");
+                $q->execute([$mid]);
+                $mid = (int)$q->fetchColumn();
+            }
+            [$photo, $err] = uploaded_photo();
+            if ($err) {
+                flash($err, 'error');
+            } else {
+                db()->prepare('UPDATE admins SET member_id = ?, on_screen = ? WHERE id = ?')
+                    ->execute([$mid ?: null, isset($_POST['on_screen']) ? 1 : 0, $id]);
+                if ($photo !== null) {
+                    $u = db()->prepare('UPDATE admins SET photo = ?, photo_at = ? WHERE id = ?');
+                    $u->bindValue(1, $photo, PDO::PARAM_LOB);
+                    $u->bindValue(2, date('YmdHis'));
+                    $u->bindValue(3, $id, PDO::PARAM_INT);
+                    $u->execute();
+                } elseif (isset($_POST['remove_photo'])) {
+                    db()->prepare("UPDATE admins SET photo = NULL, photo_at = '' WHERE id = ?")->execute([$id]);
+                }
+                flash('Saved.');
+            }
         } elseif ($act === 'delete') {
             $id = (int)($_POST['id'] ?? 0);
             if ($id === $me) {
@@ -1025,6 +1050,7 @@ function page_admins(): void
         echo '</td></tr>';
     }
     echo '</tbody></table>';
+    committee_cards($rows);
     echo '<div class="cols"><form method="post" class="card">' . csrf_field() . '<input type="hidden" name="action" value="add"><h2>Add an admin</h2>'
         . '<label>Username <input name="username" required autocomplete="off"></label>'
         . '<label>Email (for reports, optional) <input type="email" name="email" autocomplete="off"></label>'
@@ -1037,6 +1063,100 @@ function page_admins(): void
         . '<button class="btn primary">Change password</button></form></div>'
         . '';
     foot();
+}
+
+/** Admins page: who each admin is in People, their photo, and whether the lobby screen shows them when they are in. */
+function committee_cards(array $rows): void
+{
+    $people = db()->query("SELECT id, first_name, last_name FROM members WHERE member_type != 'visitor' AND active = 1
+        ORDER BY last_name COLLATE NOCASE, first_name COLLATE NOCASE")->fetchAll();
+    $info = [];
+    foreach (db()->query('SELECT a.id, a.member_id, a.on_screen, a.photo, m.first_name, m.last_name, m.active
+        FROM admins a LEFT JOIN members m ON m.id = a.member_id')->fetchAll() as $r) {
+        $info[(int)$r['id']] = $r;
+    }
+    echo '<h2>Committee members on the lobby screen</h2>'
+        . '<p class="muted">When a committee member signs in at the lobby screen, their first name and photo appear in a bar at the top of '
+        . 'the start screen, so everyone signing in can see who is in charge. They disappear again when they sign out. '
+        . 'Choose each admin\'s own record in People. The photo is optional: without one, the first letter of their name is shown.</p>'
+        . '<div class="committee-cards">';
+    foreach ($rows as $a) {
+        $i = $info[(int)$a['id']] ?? [];
+        $mid = (int)($i['member_id'] ?? 0);
+        $first = $mid && isset($i['first_name']) ? $i['first_name'] : '';
+        $face = !empty($i['photo'])
+            ? '<img src="data:' . h((@getimagesizefromstring($i['photo']) ?: ['mime' => 'image/jpeg'])['mime']) . ';base64,' . base64_encode($i['photo']) . '" alt="">'
+            : '<span>' . h(mb_strtoupper(mb_substr($first ?: $a['username'], 0, 1))) . '</span>';
+        echo '<form method="post" enctype="multipart/form-data" class="card committee-card">' . csrf_field()
+            . '<input type="hidden" name="action" value="screen"><input type="hidden" name="id" value="' . (int)$a['id'] . '">'
+            . '<input type="hidden" name="photo_data" value="">'
+            . '<div class="face" data-face>' . $face . '</div><h3>' . h($a['username']) . '</h3>'
+            . '<label>Who they are in People <select name="member_id"><option value="0">Not chosen</option>';
+        $found = false;
+        foreach ($people as $p) {
+            $sel = (int)$p['id'] === $mid;
+            $found = $found || $sel;
+            echo '<option value="' . (int)$p['id'] . '"' . ($sel ? ' selected' : '') . '>' . h(trim($p['last_name'] . ', ' . $p['first_name'], ', ')) . '</option>';
+        }
+        if ($mid && !$found && isset($i['first_name'])) {
+            echo '<option value="' . $mid . '" selected>' . h($i['first_name'] . ' ' . $i['last_name']) . ' (no longer active)</option>';
+        }
+        echo '</select></label>'
+            . '<label>Photo <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" data-photo></label>';
+        if (!empty($i['photo'])) {
+            echo '<label class="inline"><input type="checkbox" name="remove_photo" value="1"> Remove the photo</label>';
+        }
+        echo '<label class="inline"><input type="checkbox" name="on_screen" value="1"' . (($i['on_screen'] ?? 1) ? ' checked' : '') . '> '
+            . 'Show on the lobby screen when signed in</label>';
+        if (!$mid) {
+            echo '<p class="muted small">Not shown until you choose who they are in People.</p>';
+        }
+        echo '<button class="btn primary small">Save</button></form>';
+    }
+    echo '</div>';
+}
+
+/**
+ * A photo sent from the Admins page: [JPEG or other image bytes, or null if none sent; error message or null].
+ * The page shrinks photos to 400 × 400 before sending (admin.js); here they are checked, and re-made as a clean
+ * square JPEG when PHP has the GD extension.
+ */
+function uploaded_photo(): array
+{
+    $bytes = null;
+    $data = (string)($_POST['photo_data'] ?? '');
+    if ($data !== '') {
+        if (!preg_match('#^data:image/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$#', $data, $m)) {
+            return [null, 'That photo could not be read. Please try a different one.'];
+        }
+        $bytes = base64_decode($m[2], true);
+    } elseif (isset($_FILES['photo']) && ($_FILES['photo']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+        if ($_FILES['photo']['error'] !== UPLOAD_ERR_OK) {
+            return [null, 'That photo could not be uploaded (it may be too large). Please try a smaller one.'];
+        }
+        $bytes = file_get_contents($_FILES['photo']['tmp_name']);
+    }
+    if ($bytes === null) {
+        return [null, null];
+    }
+    $info = is_string($bytes) ? @getimagesizefromstring($bytes) : false;
+    if (!$info || !in_array($info[2], [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_WEBP], true) || $info[0] < 32 || $info[1] < 32) {
+        return [null, 'Please choose a photo (JPEG, PNG or WebP).'];
+    }
+    if (function_exists('imagecreatefromstring') && ($src = @imagecreatefromstring($bytes))) {
+        $side = min($info[0], $info[1]);
+        $size = min(400, $side);
+        $dst = imagecreatetruecolor($size, $size);
+        imagefill($dst, 0, 0, imagecolorallocate($dst, 255, 255, 255));
+        imagecopyresampled($dst, $src, 0, 0, intdiv($info[0] - $side, 2), intdiv($info[1] - $side, 2), $size, $size, $side, $side);
+        ob_start();
+        imagejpeg($dst, null, 85);
+        return [(string)ob_get_clean(), null];
+    }
+    if (strlen($bytes) > 400 * 1024) {
+        return [null, 'That photo is too large. Please use a smaller one (under 400 KB).'];
+    }
+    return [$bytes, null];
 }
 
 /** The date this session last ran (today if it has already started today). */

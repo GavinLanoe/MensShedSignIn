@@ -94,7 +94,11 @@ function migrate(PDO $pdo): void
         created_at    TEXT NOT NULL,
         last_login    TEXT,
         must_change_password INTEGER NOT NULL DEFAULT 0,  -- set by hand to force a new password at next sign-in
-        starter_password     INTEGER NOT NULL DEFAULT 0   -- still on the shared starter password
+        starter_password     INTEGER NOT NULL DEFAULT 0,  -- still on the shared starter password
+        member_id     INTEGER,                    -- their own record in People (to know when they are in the building)
+        on_screen     INTEGER NOT NULL DEFAULT 1, -- show them in the committee bar on the lobby screen when signed in
+        photo         BLOB,                       -- small square JPEG for that bar (optional)
+        photo_at      TEXT NOT NULL DEFAULT ''
     );
     CREATE TABLE IF NOT EXISTS settings (
         key   TEXT PRIMARY KEY,
@@ -137,6 +141,10 @@ function migrate(PDO $pdo): void
     // Columns added after the first release (CREATE TABLE IF NOT EXISTS doesn't add them to existing databases).
     add_column($pdo, 'admins', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0');
     add_column($pdo, 'admins', 'starter_password', 'INTEGER NOT NULL DEFAULT 0');
+    add_column($pdo, 'admins', 'member_id', 'INTEGER');
+    add_column($pdo, 'admins', 'on_screen', 'INTEGER NOT NULL DEFAULT 1');
+    add_column($pdo, 'admins', 'photo', 'BLOB');
+    add_column($pdo, 'admins', 'photo_at', "TEXT NOT NULL DEFAULT ''");
     add_column($pdo, 'members', 'emergency_name', "TEXT NOT NULL DEFAULT ''");
     add_column($pdo, 'members', 'emergency_phone', "TEXT NOT NULL DEFAULT ''");
     add_column($pdo, 'members', 'emergency_note', "TEXT NOT NULL DEFAULT ''");

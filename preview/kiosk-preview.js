@@ -71,6 +71,14 @@
     return c.ok === false ? c : Object.assign(f, c);
   }
 
+  // Committee bar: someone from "People to try" shows once signed in here; the others are pretend already in.
+  function committee() {
+    return (D.committee || []).filter((c) => {
+      const p = people.find((x) => x.first === c.first && x.last === c.last);
+      return p ? open().some((x) => x.person === p) : !!c.is_in;
+    }).map((c) => ({ first_name: c.first, photo: c.photo }));
+  }
+
   const handlers = {
     status() {
       const s = MODES[mode];
@@ -78,7 +86,7 @@
         ok: true, site_name: "Men's Shed Guernsey", demo: false, open: !!s, kind: s ? s.kind : '',
         label: !s ? '' : s.kind === 'scheduled' ? s.name + ', ' + s.start + ' to ' + s.end : s.kind === 'extra' ? s.name + ' (started at ' + s.start + ')' : '',
         next: { name: 'Wednesday workshop', when: 'Wednesday 09:00–14:00', date: D.next_wed },
-        reset_seconds: 15, now: now(),
+        reset_seconds: 15, now: now(), committee: committee(),
       };
     },
     lookup(b) {

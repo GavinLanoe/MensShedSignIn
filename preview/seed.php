@@ -100,4 +100,24 @@ $pdo->exec("UPDATE scheduled_reports SET report_admin_ids='1,3', report_extra_em
 $pdo->exec("UPDATE scheduled_reports SET include_names=1 WHERE frequency='monthly'");
 $pdo->exec("UPDATE admins SET email='secretary@example.org' WHERE username='chair'");
 $pdo->exec("UPDATE admins SET email='treasurer@example.org' WHERE username='treasurer'");
+// Committee members for the bar on the lobby screen: drawn placeholder pictures (not photos of anyone); Clive has none.
+$avatar = function (array $bg, array $shirt): string {
+    $im = imagecreatetruecolor(400, 400);
+    imagefill($im, 0, 0, imagecolorallocate($im, ...$bg));
+    $skin = imagecolorallocate($im, 236, 200, 170);
+    imagefilledellipse($im, 200, 470, 360, 300, imagecolorallocate($im, ...$shirt));
+    imagefilledellipse($im, 200, 175, 150, 175, $skin);
+    ob_start();
+    imagejpeg($im, null, 85);
+    return (string)ob_get_clean();
+};
+$link = $pdo->prepare("UPDATE admins SET member_id = (SELECT id FROM members WHERE first_name = ? AND last_name = ?), photo = ?, photo_at = '1' WHERE username = ?");
+foreach ([['chair', 'Barry', 'Martel', [120, 160, 200], [40, 70, 120]], ['secretary', 'Clive', 'Heaume', null, null],
+          ['treasurer', 'Ken', 'Le Lievre', [200, 170, 120], [120, 60, 40]], ['shedmanager', 'Steve', 'Tostevin', [150, 190, 150], [50, 100, 60]]] as $c) {
+    $link->bindValue(1, $c[1]);
+    $link->bindValue(2, $c[2]);
+    $link->bindValue(3, $c[3] ? $avatar($c[3], $c[4]) : null, $c[3] ? PDO::PARAM_LOB : PDO::PARAM_NULL);
+    $link->bindValue(4, $c[0]);
+    $link->execute();
+}
 echo $pdo->query('SELECT COUNT(*) FROM signins')->fetchColumn(), " sign-ins\n";

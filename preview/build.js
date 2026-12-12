@@ -112,11 +112,12 @@ const fileOf = (key) => key === 'login' ? 'login.html'
     await sp.goto(BASE);
     await sp.fill('input[name=username]', 'chair'); await sp.fill('input[name=password]', 'shed2026'); await sp.click('button.primary');
     const shots = [['today', '?p=dashboard', 1250], ['whos-here', '?p=here', 1250, '#show-all-contacts'], ['people', '?p=members', 1150],
-      ['person', '?p=member&id=3', 1450], ['session', '?p=session&id=2', 1500], ['reports', '?p=reports', 1500], ['settings', '?p=settings', 1700]];
-    for (const [name, q, h, click] of shots) {
+      ['person', '?p=member&id=3', 1450], ['session', '?p=session&id=2', 1500], ['reports', '?p=reports', 1500], ['admins', '?p=admins', 1250, null, '.committee-cards'], ['settings', '?p=settings', 1700]];
+    for (const [name, q, h, click, scrollTo] of shots) {
       await sp.setViewportSize({ width: 1280, height: h });
       await sp.goto(BASE + q);
       if (click) await sp.click(click);
+      if (scrollTo) await sp.evaluate((sel) => window.scrollTo(0, document.querySelector(sel).getBoundingClientRect().top + window.scrollY - 140), scrollTo);
       await sp.screenshot({ path: path.join(shotsDir, name + '.jpg'), type: 'jpeg', quality: 80 });
     }
 
@@ -124,7 +125,13 @@ const fileOf = (key) => key === 'login' ? 'login.html'
     const people = sql(`SELECT first_name AS first, last_name AS last, postcode, email, member_type AS type, emergency_name AS ename,
       emergency_phone AS ephone, address FROM members WHERE id <= 10 OR member_type = 'visitor' ORDER BY id`);
     const st = Object.fromEntries(sql("SELECT key, value FROM settings WHERE key LIKE 'hs_%'").map((r) => [r.key, r.value]));
-    const data = { people, food: ['Bacon on toast', 'Bacon in bread'], hs_title: st.hs_title, hs_text: st.hs_text,
+    // Committee members: those not in the people to try are in if the pretend data has them in today (Barry, Clive); Steve joins the bar when he signs in.
+    const committee = sql(`SELECT m.first_name AS first, m.last_name AS last, a.photo IS NOT NULL AS has_photo, a.id,
+      EXISTS (SELECT 1 FROM signins s WHERE s.member_id = m.id AND s.signin_date = date('now', 'localtime') AND s.signout_time = '') AS is_in FROM admins a
+      JOIN members m ON m.id = a.member_id WHERE a.on_screen = 1 ORDER BY m.first_name`).map((c) => Object.assign(c, {
+      photo: c.has_photo ? 'data:image/jpeg;base64,' + php('-r', `require '${APP}/lib/bootstrap.php'; $q = db()->prepare('SELECT photo FROM admins WHERE id = ?'); $q->execute([${Number(c.id)}]); echo base64_encode($q->fetchColumn());`) : '',
+    }));
+    const data = { people, committee, food: ['Bacon on toast', 'Bacon in bread'], hs_title: st.hs_title, hs_text: st.hs_text,
       hs_visitor_title: st.hs_visitor_title, hs_visitor_text: st.hs_visitor_text,
       next_wed: php('-r', "echo date('j F', strtotime('next wednesday'));") };
     const asset = (f) => fs.readFileSync(path.join(APP, 'public/assets', f), 'utf8');

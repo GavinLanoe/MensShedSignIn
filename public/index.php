@@ -16,7 +16,7 @@ header('Cache-Control: no-store');
 <link rel="manifest" href="assets/manifest.json">
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="assets/icon-180.png">
-<link rel="stylesheet" href="assets/kiosk.css?v=4">
+<link rel="stylesheet" href="assets/kiosk.css?v=5">
 <link rel="stylesheet" href="assets/osk.css?v=1">
 </head>
 <body<?= setting('osk') !== '0' ? ' data-osk' : '' ?>>
@@ -32,6 +32,12 @@ header('Cache-Control: no-store');
     </a>
   </div>
 </header>
+
+<!-- Committee members who are signed in now (start and thank-you screens) -->
+<div class="committee" id="committee" hidden>
+  <p class="committee-label">Committee members<br>in the building</p>
+  <ul class="committee-list" id="committee-list"></ul>
+</div>
 
 <main>
   <!-- Start: choose what to do -->
@@ -161,6 +167,6 @@ header('Cache-Control: no-store');
 </main>
 
 <script src="assets/osk.js?v=3"></script>
-<script src="assets/kiosk.js?v=4"></script>
+<script src="assets/kiosk.js?v=5"></script>
 </body>
 </html>

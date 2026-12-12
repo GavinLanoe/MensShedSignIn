@@ -24,6 +24,8 @@ The start screen has three big buttons: **Member**, **Visitor** and **Sign out**
 
 *Sign out*: first name and the last 3 characters of the postcode. Signing out works even when sign-in is closed.
 
+*Committee members in the building*: while a committee member is signed in, a bar under the title shows their first name and photo on the start screen and the thank-you screen, so people signing in can see who is in charge. They leave the bar when they sign out. Each admin is linked to their own record in People on the **Admins** page, where their photo is added (optional; without one, the first letter of their name is shown) and where they can be left off the screen.
+
 - **Session times.** Scheduled sessions (for example Saturday 10:00–14:00 with bacon on toast or bacon in bread; Wednesday 09:00–14:00 with no food) decide what people are signed in to and whether food is offered. An admin can start an **extra session** for an evening or other unusual opening, and end it when done. By default people can also sign in **at any time**: outside sessions they are recorded as "Outside session times" (this can be switched off in Settings, which makes the screen say it is closed).
 - Signing in again while still signed in just says "You are already signed in". After signing out, someone can sign in again (they are only counted once for that session in the reports).
 - If someone walks away part-way through, the screen goes back to the start after 90 seconds.
@@ -42,7 +44,7 @@ The start screen has three big buttons: **Member**, **Visitor** and **Sign out**
 | Reports | Footfall by **day, week or month** for any date range: visits, different people (members and visitors), sessions held, average per session, first visits, by session, food, most regular. Chart, tables and CSV. |
 | Reports → Email reports | **After-session reports** and **scheduled weekly/monthly reports**, each sent to a chosen list of admins (plus any other addresses). Preview, send now, and a log of what was sent. |
 | Settings | Demo mode, signing in at any time, the two health and safety statements (members and visitors), the membership secretary's email address, the screen name, email (SMTP) settings with a test button. |
-| Admins | Add/remove admins, their email addresses for reports, change your password. |
+| Admins | Add/remove admins, their email addresses for reports, change your password. Link each admin to their People record and add a photo for the committee bar on the lobby screen. |
 
 ### Email reports
 
