@@ -317,6 +317,9 @@ function send_logged(string $kind, int $refId, string $periodKey, array $recipie
  */
 function run_due_reports(?DateTimeImmutable $now = null): array
 {
+    if (is_copy()) {
+        return []; // the Shed PC sends the reports
+    }
     $now = $now ?? new DateTimeImmutable('now');
     $done = [];
     foreach (db()->query('SELECT * FROM sessions WHERE active = 1 AND report_enabled = 1')->fetchAll() as $s) {

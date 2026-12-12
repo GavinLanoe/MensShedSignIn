@@ -14,4 +14,11 @@ return [
     // 'health_url'      => 'http://127.0.0.1:8080/api.php?action=status',
     // 'restart_command' => ['C:\\MensShed\\nssm.exe', 'restart', 'ShedSignin'],
     // 'update_notify'   => true,
+
+    // Backup copy at another site (see the README). On the Shed PC, where to send changes:
+    // 'sync_url' => 'https://signin.example.org/sync.php',
+    // 'sync_key' => 'make one with: php tools/sync.php --new-key',
+    // On the backup copy itself (the same key):
+    // 'role'     => 'copy',
+    // 'sync_key' => '…',
 ];

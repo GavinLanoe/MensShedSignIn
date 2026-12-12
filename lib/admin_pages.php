@@ -23,7 +23,7 @@ function is_post(): bool
 function head(string $title, bool $nav = true): void
 {
     $site = setting('site_name');
-    $page = $_GET['p'] ?? 'dashboard';
+    $page = $_GET['p'] ?? (is_copy() ? 'here' : 'dashboard');
     $links = [
         'dashboard' => 'Today', 'here' => "Who's here", 'members' => 'People', 'sessions' => 'Sessions & food',
         'signins' => 'Sign-in log', 'reports' => 'Reports', 'settings' => 'Settings', 'admins' => 'Admins',
@@ -32,7 +32,7 @@ function head(string $title, bool $nav = true): void
         . '<meta name="viewport" content="width=device-width, initial-scale=1">'
         . '<title>' . h($title) . ' – ' . h($site) . ' admin</title>'
         . '<link rel="icon" href="../assets/icon.svg" type="image/svg+xml">'
-        . '<link rel="stylesheet" href="../assets/admin.css?v=4">'
+        . '<link rel="stylesheet" href="../assets/admin.css?v=5">'
         . '<script src="../assets/admin.js?v=4" defer></script>';
     $kiosk = !empty($_SESSION['from_kiosk']);
     $osk = $kiosk && setting('osk') !== '0';
@@ -59,6 +59,11 @@ function head(string $title, bool $nav = true): void
     if (!empty($_SESSION['from_kiosk'])) {
         echo '<div class="kiosk-note" id="kiosk-note" hidden>No one has touched the screen for a while. '
             . 'Going back to the sign-in screen in <b id="kiosk-count">15</b> seconds. <button type="button" class="btn small" id="kiosk-stay">Stay here</button></div>';
+    }
+    if (is_copy()) {
+        echo copy_banner();
+    } elseif ($nav && ($sw = sync_warning()) !== '') {
+        echo '<div class="demo">' . $sw . ' <a href="./?p=settings#backup-copy">Details</a></div>';
     }
     if (setting('demo_mode') === '1' && $nav) {
         echo '<div class="demo">Demo mode is ON: the sign-in screen is open all the time and sign-ins are not counted in reports. '
@@ -87,6 +92,74 @@ function weekday_select(string $name, int $value): string
 }
 
 // ---------- first run and login ----------
+
+/** Backup copy before its first copy from the Shed PC has arrived. */
+function page_copy_waiting(): void
+{
+    head('Backup copy', false);
+    echo '<p>This is the <b>backup copy</b> of the sign-in system. Nothing has arrived from the Shed PC yet.</p>'
+        . '<p class="muted">Once the Shed PC is set up to send here (sync_url and sync_key in its config.php), everything is copied '
+        . 'within a minute, including the admin accounts: then sign in here with the same username and password as at the Shed.</p>';
+    foot();
+}
+
+/** The line at the top of every admin page on the backup copy: how up to date it is. */
+function copy_banner(): string
+{
+    $f = copy_freshness();
+    $when = $f['at'] ? date('D j M H:i', $f['at']) . ' (' . ago_text($f['ago']) . ')' : 'never';
+    $main = sync_state('main_time');
+    return '<div class="copy-banner' . ($f['stale'] ? ' stale' : '') . '"><b>Backup copy.</b> Last in touch with the Shed PC: <b>' . h($when) . '</b>. '
+        . ($f['stale']
+            ? 'It has not been in touch for over 10 minutes, so this may be out of date: people may have signed in or out since. '
+            : 'Changes reach here within a minute. ')
+        . 'Nothing can be changed here.</div>';
+}
+
+/** Settings page on the Shed PC: the backup copy at another site. */
+function backup_copy_card(): void
+{
+    $s = sync_status();
+    echo '<section class="card" id="backup-copy"><h2>Backup copy at another site</h2>';
+    if (!$s['set_up'] && $s['problem'] === '') {
+        echo '<p>No backup copy is set up. A second copy of the system on another computer (for example a web server at a volunteer\'s home) '
+            . 'can be kept up to date from this PC, so that if there is a fire the list of who was here can be seen from elsewhere. '
+            . 'See "Backup copy at another site" in the README.</p></section>';
+        return;
+    }
+    if ($s['problem'] !== '') {
+        echo '<p class="flash error">' . h($s['problem']) . '</p></section>';
+        return;
+    }
+    echo '<p>Changes are sent to <b>' . h($s['host']) . '</b> within a few seconds, and a "still here" every two minutes.</p>'
+        . '<p>Last in touch: <b>' . ($s['last_ok'] ? h(date('D j M H:i', $s['last_ok'])) . ' (' . h(ago_text(time() - $s['last_ok'])) . ')' : 'never') . '</b>. '
+        . 'Changes waiting to be sent: <b>' . $s['waiting'] . '</b>.</p>';
+    if ($s['error']) {
+        echo '<p class="flash error">Last problem: ' . h($s['error']) . '</p>';
+    }
+    if ($s['note']) {
+        echo '<p class="flash">' . h(ucfirst($s['note'])) . '.</p>';
+    }
+    echo '<form method="post">' . csrf_field() . '<input type="hidden" name="action" value="sync_now"><button class="btn">Send now</button> '
+        . '<span class="muted">Normally not needed: the "backup copy" task on this PC sends changes by itself.</span></form></section>';
+}
+
+/** On the Shed PC: a warning if the backup copy has not been reached for a while ('' if all is well or none is set up). */
+function sync_warning(): string
+{
+    $s = sync_status();
+    if ($s['problem'] !== '') {
+        return 'Backup copy: ' . h($s['problem']);
+    }
+    if (!$s['set_up'] || !$s['error']) {
+        return '';
+    }
+    if ($s['last_ok'] && time() - $s['last_ok'] < 15 * 60) {
+        return '';
+    }
+    return 'The backup copy at ' . h($s['host']) . ' has not been reached since '
+        . ($s['last_ok'] ? h(date('D j M H:i', $s['last_ok'])) : 'it was set up') . '.';
+}
 
 function page_setup(): void
 {
@@ -842,6 +915,10 @@ function page_settings(): void
             }
             set_setting('membership_email', $e);
             flash($e === '' ? 'No membership secretary email: changes made on the screen will not be emailed.' : 'Saved. Changes made on the screen will be emailed to ' . $e . '.');
+        } elseif ($act === 'sync_now') {
+            $r = sync_push(true);
+            flash($r, str_starts_with($r, 'Could not') ? 'error' : 'ok');
+            redirect('settings#backup-copy');
         } elseif ($act === 'mail_test') {
             $to = trim($_POST['test_to'] ?? '');
             $r = send_mail($to, setting('site_name') . ': test email', "This is a test email from the sign-in system.\n\nIf you can read this, email is working.");
@@ -912,6 +989,9 @@ function page_settings(): void
         . '<form method="post" class="row">' . csrf_field() . '<input type="hidden" name="action" value="mail_test">'
         . '<label>Send a test email to <input type="email" name="test_to" required></label><button class="btn">Send test</button></form></section>';
 
+    if (!is_copy()) {
+        backup_copy_card();
+    }
     $u = json_decode(setting('update_status', '{}'), true) ?: [];
     echo '<section class="card"><h2>Software updates</h2>';
     if (!$u) {
@@ -1207,7 +1287,8 @@ function page_here(): void
         $parts[] = $n . ' ' . strtolower($t) . ($n === 1 ? '' : 's');
     }
     echo '<p class="here-count"><b>' . count($rows) . '</b> ' . (count($rows) === 1 ? 'person' : 'people')
-        . ' signed in and not yet signed out' . ($parts ? ' (' . h(implode(', ', $parts)) . ')' : '') . '. <span class="muted">At ' . date('H:i') . '.</span></p>';
+        . ' signed in and not yet signed out' . ($parts ? ' (' . h(implode(', ', $parts)) . ')' : '') . '. <span class="muted">'
+        . (is_copy() ? 'As copied from the Shed PC ' . h(ago_text((int)(copy_freshness()['ago'] ?? 0))) : 'At ' . date('H:i')) . '.</span></p>';
     echo '<div class="buttons no-print"><button type="button" class="btn" id="show-all-contacts">Show all emergency contacts</button>'
         . '<button type="button" class="btn" data-print>Print this list</button>'
         . '<a class="btn" href="./?p=here">Refresh</a></div>';
@@ -1222,8 +1303,8 @@ function page_here(): void
                 . '<td><span class="type type-' . h($type) . '">' . h(type_label($type)) . '</span></td>'
                 . '<td>' . h(substr($r['signin_time'], 0, 5)) . '</td><td>' . h($r['session_name']) . '</td>'
                 . '<td class="actions no-print"><button type="button" class="btn small" data-reveal="ec-' . $id . '" aria-expanded="false">Emergency contact</button> '
-                . '<form method="post">' . csrf_field() . '<input type="hidden" name="action" value="signout"><input type="hidden" name="id" value="' . $id . '">'
-                . '<button class="btn small">Sign out</button></form></td></tr>';
+                . (is_copy() ? '' : '<form method="post">' . csrf_field() . '<input type="hidden" name="action" value="signout"><input type="hidden" name="id" value="' . $id . '">'
+                . '<button class="btn small">Sign out</button></form>') . '</td></tr>';
             $ec = [];
             if ($r['emergency_name'] !== null && ($r['emergency_name'] !== '' || $r['emergency_phone'] !== '')) {
                 $ec[] = 'Emergency contact: <b>' . h($r['emergency_name'] ?: '(no name)') . '</b>'
@@ -1240,7 +1321,7 @@ function page_here(): void
             echo '<tr class="ec" id="ec-' . $id . '" hidden><td colspan="5">' . implode('<br>', $ec) . '</td></tr>';
         }
         echo '</tbody></table>';
-        echo '<form method="post" class="no-print" style="margin-top:14px">' . csrf_field() . '<input type="hidden" name="action" value="signout_all">'
+        if (!is_copy()) echo '<form method="post" class="no-print" style="margin-top:14px">' . csrf_field() . '<input type="hidden" name="action" value="signout_all">'
             . '<button class="btn danger" data-confirm="Sign out everyone who is still signed in today?">Sign everyone out</button> '
             . '<span class="muted">For the end of the day, if people forgot to sign out.</span></form>';
     }
@@ -1258,9 +1339,11 @@ function page_here(): void
         }
         echo '</tbody></table>';
     }
-    echo '<div class="no-print">';
-    extra_session_card();
-    echo '</div>';
+    if (!is_copy()) {
+        echo '<div class="no-print">';
+        extra_session_card();
+        echo '</div>';
+    }
     foot();
 }
 

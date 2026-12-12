@@ -3,6 +3,22 @@ declare(strict_types=1);
 require dirname(__DIR__) . '/lib/bootstrap.php';
 $site = setting('site_name');
 header('Cache-Control: no-store');
+if (is_copy()) {
+    // The backup copy has no sign-in screen: people sign in at the Shed.
+    $f = copy_freshness();
+    ?><!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title><?= h($site) ?>: backup copy</title><link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/admin.css?v=5"></head>
+<body><header class="bar"><span class="brand"><img src="assets/icon.svg" alt="" width="30" height="30"> <?= h($site) ?></span></header>
+<main><h1>Backup copy</h1>
+<p>This is a copy of the Shed's sign-in system, kept up to date from the PC at the Shed. People sign in and out on the screen at the Shed, not here.</p>
+<p>Last in touch with the Shed PC: <b><?= $f['at'] ? h(date('D j M H:i', $f['at']) . ' (' . ago_text($f['ago']) . ')') : 'never' ?></b>.</p>
+<p><a class="btn primary" href="admin/?p=here">See who is at the Shed</a> <span class="muted">(admins only: same username and password as at the Shed)</span></p>
+</main></body></html>
+<?php
+    exit;
+}
 ?><!DOCTYPE html>
 <html lang="en-GB">
 <head>

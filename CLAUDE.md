@@ -15,6 +15,10 @@ Plain British English in anything the site shows; readers are not technical.
 - Committee bar on the lobby screen: `committee_in()` = admins with `on_screen = 1` whose `member_id` person is in Who's here.
   Only first names and photos go to the screen. Photos are small square JPEGs in `admins.photo` (so backups include them),
   served by `api.php?action=photo` only for admins shown on the screen.
+- Backup copy (lib/sync.php): config `role => copy` makes a read-only copy (no kiosk, admin POSTs refused, no seed, no reports).
+  The main copy logs changed rows in `sync_log` with triggers (only when `sync_url` is set); `tools/sync.php --loop` (Windows task,
+  never the web server: it is single-threaded) sends them signed with `sync_key`; gaps make the copy answer 409 and get a full copy.
+  New tables must be added to `sync_tables()`; per-computer settings go in `SYNC_LOCAL_SETTINGS`. Test: `node tests/sync_test.js`.
 - Reports are sent once per session/period (`report_log` unique key). `run_due_reports()` is safe to call any time.
 - Test: `ADMIN_PASSWORD=testpassword123 node tests/e2e.js` (uses its own temporary database via `SHED_DB_PATH`).
 - Starter admins (chair, secretary, treasurer, shedmanager) are seeded in `lib/db.php` with the simple shared password `shed2026` (owner's choice: the site is only on the Shed's network) and `starter_password = 1`; the Admins page nags until they're changed.
@@ -26,5 +30,5 @@ Plain British English in anything the site shows; readers are not technical.
 
 - Import of the membership database (CSV import exists on People → Import, including address and emergency contact columns; check they match their export).
 - Health and safety wording (members' and visitors') is a placeholder: the Shed should supply the real text.
-- Fire / evacuation: the owner wants the Who's here list reachable if the building has to be evacuated (a hosted copy or a sync). Not built yet.
+- Fire / evacuation: built as the backup copy (lib/sync.php). Still to decide: who looks at it in an emergency.
 - Data protection: the owner is handling the policy separately (the system now stores visitors' addresses and everyone's emergency contacts).

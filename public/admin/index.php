@@ -18,11 +18,12 @@ $fromKiosk = !empty($_SESSION['from_kiosk']);
 // Sign admins out after an hour without activity (5 minutes on the lobby screen; the page itself returns after 2).
 $idleLimit = $fromKiosk ? 5 * 60 : 60 * 60;
 
-$page = preg_replace('/[^a-z_]/', '', $_GET['p'] ?? 'dashboard');
+// The backup copy opens on Who's here: that is what it is for.
+$page = preg_replace('/[^a-z_]/', '', $_GET['p'] ?? (is_copy() ? 'here' : 'dashboard'));
 $noAdmins = (int)db()->query('SELECT COUNT(*) FROM admins')->fetchColumn() === 0;
 
 if ($noAdmins) {
-    page_setup();
+    is_copy() ? page_copy_waiting() : page_setup();
     exit;
 }
 
@@ -41,7 +42,7 @@ $_SESSION['seen'] = time();
 // Starter accounts (and reset passwords) must choose their own password before doing anything else.
 $mc = db()->prepare('SELECT must_change_password FROM admins WHERE id = ?');
 $mc->execute([$_SESSION['admin_id']]);
-$mustChange = (int)$mc->fetchColumn() === 1;
+$mustChange = !is_copy() && (int)$mc->fetchColumn() === 1; // passwords are changed on the Shed PC
 if ($mustChange && !in_array($page, ['admins', 'logout'], true)) {
     flash('Please choose your own password before going any further.', 'error');
     redirect('admins');
@@ -49,6 +50,11 @@ if ($mustChange && !in_array($page, ['admins', 'logout'], true)) {
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && !csrf_ok($_POST['csrf'] ?? null)) {
     flash('Your form had expired. Please try again.', 'error');
+    redirect($page);
+}
+// The backup copy is read-only: everything is changed on the Shed PC and copied here.
+if (is_copy() && $_SERVER['REQUEST_METHOD'] === 'POST' && $page !== 'logout') {
+    flash('This is the backup copy, so nothing can be changed here. Make changes on the Shed PC: they are copied here within a minute.', 'error');
     redirect($page);
 }
 
@@ -71,5 +77,6 @@ switch ($page) {
     case 'schedules':   page_schedules(); break;
     case 'settings':    page_settings(); break;
     case 'admins':      page_admins(); break;
-    default:            page_dashboard();
+    case 'dashboard':   page_dashboard(); break;
+    default:            is_copy() ? page_here() : page_dashboard();
 }

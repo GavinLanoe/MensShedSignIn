@@ -21,7 +21,8 @@ function db(): PDO
     $pdo->exec('PRAGMA busy_timeout = 5000');
     $pdo->exec('PRAGMA journal_mode = WAL');
     migrate($pdo);
-    if (!$pdo->query("SELECT 1 FROM settings WHERE key = 'seeded'")->fetch()) {
+    // A backup copy gets everything from the main copy, so it starts empty (no starter accounts or test people).
+    if (!is_copy() && !$pdo->query("SELECT 1 FROM settings WHERE key = 'seeded'")->fetch()) {
         seed($pdo);
     }
     return $pdo;
@@ -155,6 +156,7 @@ function migrate(PDO $pdo): void
     add_column($pdo, 'signins', 'signout_time', "TEXT NOT NULL DEFAULT ''");
     add_column($pdo, 'signins', 'signout_by', "TEXT NOT NULL DEFAULT ''");
     $pdo->exec('CREATE INDEX IF NOT EXISTS signins_open ON signins(signin_date, signout_time)');
+    sync_setup($pdo);
 }
 
 function add_column(PDO $pdo, string $table, string $column, string $definition): void

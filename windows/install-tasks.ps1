@@ -5,6 +5,8 @@
 #
 # Tasks (all run as SYSTEM, whether or not anyone is logged in):
 #   Shed sign-in - reports   every 10 minutes   tools\cron.php    (sends due email reports)
+#   Shed sign-in - backup copy  every 5 minutes, running for 5 minutes  tools\sync.php --loop 290
+#                            (sends changes to the backup copy within seconds; does nothing if none is set up)
 #   Shed sign-in - backup    daily at 02:30     tools\backup.php  (safe copy of the database)
 #   Shed sign-in - update    daily at 03:15     tools\update.php  (installs tested changes from GitHub)
 # Output is written to logs\*.log in the app folder. Running this again replaces the tasks.
@@ -27,10 +29,10 @@ if (-not (Test-Path (Join-Path $AppDir "tools\cron.php"))) { throw "$AppDir does
 $logs = Join-Path $AppDir "logs"
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
 
-function Add-ShedTask([string]$Name, [string]$Script, $Trigger, [int]$LimitMinutes) {
+function Add-ShedTask([string]$Name, [string]$Script, $Trigger, [int]$LimitMinutes, [string]$ScriptArgs = "") {
     $scriptPath = Join-Path $AppDir "tools\$Script"
     $log = Join-Path $logs ($Script -replace '\.php$', '.log')
-    $cmd = "/c `"`"$PhpExe`" `"$scriptPath`" >> `"$log`" 2>&1`""
+    $cmd = "/c `"`"$PhpExe`" `"$scriptPath`" $ScriptArgs >> `"$log`" 2>&1`""
     $action = New-ScheduledTaskAction -Execute "cmd.exe" -Argument $cmd -WorkingDirectory $AppDir
     $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -DontStopIfGoingOnBatteries -AllowStartIfOnBatteries `
@@ -42,6 +44,8 @@ function Add-ShedTask([string]$Name, [string]$Script, $Trigger, [int]$LimitMinut
 $every10 = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 10)
 Add-ShedTask "Shed sign-in - reports" "cron.php" $every10 5
 Add-ShedTask "Shed sign-in - backup" "backup.php" (New-ScheduledTaskTrigger -Daily -At $BackupTime) 15
+$every5 = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 5)
+Add-ShedTask "Shed sign-in - backup copy" "sync.php" $every5 6 "--loop 290"
 
 if (-not $NoUpdate) {
     # The update runs as SYSTEM, which has its own Git settings. The repository's own settings

@@ -9,6 +9,11 @@ start_app_session('shed_kiosk');
 $in = json_decode(file_get_contents('php://input') ?: '[]', true) ?: [];
 $action = $_GET['action'] ?? ($in['action'] ?? 'status');
 
+// The backup copy has no sign-in screen. It still answers "status" (the nightly update checks it).
+if (is_copy() && !in_array($action, ['status', 'photo'], true)) {
+    json_out(['ok' => false, 'error' => 'copy', 'message' => 'This is the backup copy: please sign in on the screen at the Shed.'], 403);
+}
+
 try {
     switch ($action) {
         case 'status':
@@ -466,5 +471,6 @@ function status_payload(): array
         'reset_seconds' => max(3, (int)setting('reset_seconds')),
         'now' => date('H:i'),
         'committee' => committee_in($state['demo']),
+        'copy' => is_copy(),
     ];
 }

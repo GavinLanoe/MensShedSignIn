@@ -147,6 +147,42 @@ The database and `config.php` are not in GitHub, so updates never touch them. An
 
 Logs are in the `logs` folder. Backups go to the `backups` folder (the newest 14 are kept). Set `backup_dir` in `config.php` to put them on a USB drive or in a OneDrive folder instead.
 
+## Backup copy at another site
+
+A second copy of the system can run on another computer, for example a web server at a volunteer's home. The Shed PC keeps it up to date, so that **if there is a fire, the list of who is at the Shed (with emergency contacts) can be seen from elsewhere**.
+
+- **The Shed PC is the main copy and works on its own.** If the internet or the other computer is down, sign-in carries on as normal. Changes wait, and are sent when it can reach the backup copy again.
+- **Changes reach the backup copy within a few seconds.** A scheduled task on the Shed PC sends them, separately from the web server, so the sign-in screen never waits for it. When nothing has changed, it still sends a "still here" message every two minutes.
+- **The backup copy is read-only.** It has no sign-in screen, and nothing can be changed in its admin pages: make changes at the Shed and they are copied over. Admins sign in with the **same username and password as at the Shed**, and it opens on **Who's here**.
+- **Every page on the backup copy says when the Shed PC was last in touch.** If that was more than 10 minutes ago (for example because the Shed has lost power), it warns in red that the list may be out of date: people may have signed in or out since. In a fire, that is the list as it was when the Shed PC was last in touch.
+- **Everything is copied**: people, emergency contacts, sign-ins, sessions, settings, admin accounts and committee photos. Each message is signed with a secret key that both computers share, so nobody else can send changes. The backup copy checks that each message follows on from the last one. If one was missed (or the backup copy is new), it asks for, and gets, a full copy.
+- Email reports are only ever sent by the Shed PC.
+
+**Reaching it.** The backup copy holds personal details, so keep it private. The simplest way is **Tailscale** (already used for reaching the Shed PC from home): put the home server on the same tailnet. The Shed PC then sends to it over Tailscale, and committee members' phones on the tailnet can open it in an emergency, without opening anything to the internet. If it must be on the internet instead, use **https** (the Shed PC refuses to send over plain http except on the local network or Tailscale), and make sure the admins have proper passwords, not the starter one.
+
+### Setting it up
+
+1. **Make a key** (on either computer): `php tools/sync.php --new-key`. Keep it secret.
+2. **On the home server**: install the system as described under "Installing" (PHP 8.1+ with `pdo_sqlite`; document root at `public/`). Create `config.php` with:
+   ```php
+   <?php
+   return [
+       'role'     => 'copy',
+       'sync_key' => 'THE KEY',
+   ];
+   ```
+   Don't create an admin account: they arrive from the Shed. For updates, add the nightly update to cron (`15 3 * * * php /path/to/tools/update.php`). It doesn't need the reports cron job.
+3. **On the Shed PC**: add to `config.php`:
+   ```php
+   'sync_url' => 'http://home-server.your-tailnet.ts.net/sync.php',   // or https://… on the internet
+   'sync_key' => 'THE KEY',
+   ```
+   Then run `windows\install-tasks.ps1` again (as administrator) to add the **backup copy** task. It runs `tools\sync.php --loop 290` every 5 minutes, which checks for changes every 5 seconds.
+4. **Check it**: `php tools\sync.php` sends straight away and says what happened. `php tools\sync.php --status` shows when the backup copy was last reached. The Shed's **Settings** page has a **Backup copy at another site** section with the same details and a **Send now** button. Admins at the Shed see a warning at the top of the admin pages if the backup copy can't be reached for 15 minutes.
+5. Open the home server's address: it should say **Backup copy**. Sign in to its admin pages with a Shed admin account.
+
+The two computers' clocks must be within 10 minutes of each other (Windows and Linux set their clocks automatically). Keep both on the same version. They both update from GitHub every night, and if the backup copy is a version behind, it skips anything it doesn't have room for yet and catches up with a full copy after its update.
+
 ## Privacy notes
 
 - The screen never shows anything about a person until they've entered their own first name and postcode ending, and even then only their first name and a masked email (d••••@example.com).
@@ -157,9 +193,12 @@ Logs are in the `logs` folder. Backups go to the `backups` folder (the newest 14
 
 ```bash
 ADMIN_PASSWORD=testpassword123 node tests/e2e.js
+node tests/sync_test.js
 ```
 
-Runs a temporary copy of the site with its own database and a pretend mail server, then walks through the sign-in screen in a browser (food, health and safety, emails, closed hours, demo mode) and the admin pages (adding people, CSV import, reports, after-session and weekly email reports). Needs Node.js with Playwright and Chromium.
+`node tests/sync_test.js` tests the backup copy: a Shed PC and a backup copy side by side, sign-ins, deletions, photos, wrong keys, replayed and missed messages, and the out-of-date warning.
+
+`node tests/e2e.js` runs a temporary copy of the site with its own database and a pretend mail server, then walks through the sign-in screen in a browser (food, health and safety, emails, closed hours, demo mode) and the admin pages (adding people, CSV import, reports, after-session and weekly email reports). Needs Node.js with Playwright and Chromium.
 
 ## Files
 
@@ -167,5 +206,6 @@ Runs a temporary copy of the site with its own database and a pretend mail serve
 - `public/admin/index.php`, `lib/admin_pages.php`, `lib/reports.php`: the back office and reports.
 - `lib/db.php`: database tables, starter data and default settings. `lib/sessions.php`: opening times. `lib/mail.php`: email.
 - `public/cron.php`, `tools/cron.php`: send due reports. `tools/create_admin.php`: make or reset an admin from the command line.
+- `lib/sync.php`, `public/sync.php`, `tools/sync.php`: the backup copy at another site.
 - `tools/backup.php`: safe database backup. `tools/update.php`: update from GitHub with automatic roll-back.
 - `windows/install-tasks.ps1`: registers the Windows scheduled tasks.

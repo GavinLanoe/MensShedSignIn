@@ -147,6 +147,7 @@ footer{{padding:22px max(5vw,16px);color:var(--muted);font-size:15px}}
         <li>The screen is locked to the sign-in page (Windows kiosk mode), with its own large keyboard.</li>
         <li>The database is backed up every night. Updates install themselves overnight, never during a session, and undo themselves if anything goes wrong.</li>
         <li>Volunteers can reach the admin pages from home through a private, encrypted link (Tailscale), without opening the Shed's internet to the public.</li>
+        <li>A <b>backup copy</b> on a second computer away from the Shed is kept up to date within seconds. If there is a fire, Who's here and the emergency contacts can be opened there, with a note of when the Shed PC was last in touch. The Shed carries on working on its own if the link is down.</li>
         <li>Emails are sent through the Shed's own email account.</li>
       </ul>
     </div>
@@ -174,7 +175,7 @@ footer{{padding:22px max(5vw,16px);color:var(--muted);font-size:15px}}
       <li><b>The PC.</b> <span>A touch-screen PC running Windows 10 or 11 <b>Pro</b>, needed for the locked kiosk mode.</span></li>
       <li><b>Membership list.</b> <span>Who provides it, as a spreadsheet, for importing.</span></li>
       <li><b>Membership secretary.</b> <span>The email address that is told when someone changes their details at the screen.</span></li>
-      <li><b>In an emergency.</b> <span>Who looks at the Who's here list if the building is evacuated, and whether it should also be reachable away from the PC.</span></li>
+      <li><b>In an emergency.</b> <span>Who looks at the Who's here list if the building is evacuated (at the PC, or on the backup copy away from the Shed), and which committee members can open the backup copy from their phones.</span></li>
     </ol>
   </div>
 </section>
