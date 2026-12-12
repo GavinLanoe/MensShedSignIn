@@ -147,41 +147,61 @@ The database and `config.php` are not in GitHub, so updates never touch them. An
 
 Logs are in the `logs` folder. Backups go to the `backups` folder (the newest 14 are kept). Set `backup_dir` in `config.php` to put them on a USB drive or in a OneDrive folder instead.
 
-## Backup copy at another site
+## Second copy at another site
 
-A second copy of the system can run on another computer, for example a web server at a volunteer's home. The Shed PC keeps it up to date, so that **if there is a fire, the list of who is at the Shed (with emergency contacts) can be seen from elsewhere**.
+A second copy of the system can run on another computer, for example a web server at a volunteer's home. The two copies are kept in step, so **the details are in two places**, and **if there is a fire, the list of who is at the Shed (with emergency contacts) can be seen from elsewhere**.
 
-- **The Shed PC is the main copy and works on its own.** If the internet or the other computer is down, sign-in carries on as normal. Changes wait, and are sent when it can reach the backup copy again.
-- **Changes reach the backup copy within a few seconds.** A scheduled task on the Shed PC sends them, separately from the web server, so the sign-in screen never waits for it. When nothing has changed, it still sends a "still here" message every two minutes.
-- **The backup copy is read-only.** It has no sign-in screen, and nothing can be changed in its admin pages: make changes at the Shed and they are copied over. Admins sign in with the **same username and password as at the Shed**, and it opens on **Who's here**.
-- **Every page on the backup copy says when the Shed PC was last in touch.** If that was more than 10 minutes ago (for example because the Shed has lost power), it warns in red that the list may be out of date: people may have signed in or out since. In a fire, that is the list as it was when the Shed PC was last in touch.
-- **Everything is copied**: people, emergency contacts, sign-ins, sessions, settings, admin accounts and committee photos. Each message is signed with a secret key that both computers share, so nobody else can send changes. The backup copy checks that each message follows on from the last one. If one was missed (or the backup copy is new), it asks for, and gets, a full copy.
+- **Both copies can be used.** Changes made on either (signing someone out, adding a person, a new committee photo, settings) reach the other within a few seconds.
+- **If the same thing is changed on both at about the same time, the most recent change wins** on both computers. New people and sign-ins added on both at once never clash: the Shed PC numbers new rows with odd numbers and the second copy with even ones.
+- **Each works on its own.** If the internet or the other computer is down, both carry on. Changes wait and are swapped when they can reach each other again.
+- **The Shed PC starts every exchange** (a scheduled task, separate from the web server, so the sign-in screen never waits for it). It sends its changes and gets the second copy's changes back in the same message, at least every 15 seconds. The second copy never has to reach into the Shed's network. Once a day (and the first time) they swap everything, to settle anything that was missed.
+- **Every admin page warns in red when the two have not been in touch for over 10 minutes** (for example because the Shed has lost power). On the second copy, **Who's here** always says when the Shed PC was last in touch. In a fire, that is the list as it was at that time.
+- **Everything is copied**: people, emergency contacts, sign-ins, sessions, settings, admin accounts (and their passwords) and committee photos. Each message is signed with a secret key that both computers share, both ways, so nobody else can send or fake changes; old messages sent again are ignored.
 - Email reports are only ever sent by the Shed PC.
-
-**Reaching it.** The backup copy holds personal details, so keep it private. The simplest way is **Tailscale** (already used for reaching the Shed PC from home): put the home server on the same tailnet. The Shed PC then sends to it over Tailscale, and committee members' phones on the tailnet can open it in an emergency, without opening anything to the internet. If it must be on the internet instead, use **https** (the Shed PC refuses to send over plain http except on the local network or Tailscale), and make sure the admins have proper passwords, not the starter one.
+- **Accounts that still have the shared starter password only work from the Shed's network (or Tailscale or the home network)**, never from the internet. Everyone who will use the second copy must choose their own password first.
 
 ### Setting it up
 
 1. **Make a key** (on either computer): `php tools/sync.php --new-key`. Keep it secret.
-2. **On the home server**: install the system as described under "Installing" (PHP 8.1+ with `pdo_sqlite`; document root at `public/`). Create `config.php` with:
+2. **On the home server**: install the system as described under "Putting it on a web server" (PHP 8.1+ with `pdo_sqlite`; document root at `public/`). Create `config.php` with:
    ```php
    <?php
    return [
-       'role'     => 'copy',
-       'sync_key' => 'THE KEY',
+       'sync_key'          => 'THE KEY',
+       'trusted_proxies'   => ['127.0.0.1'],   // the address of your reverse proxy, as this server sees it
+       'geo_countries'     => ['GG'],          // only addresses in Guernsey (see below)
+       'kiosk_allow_local' => false,           // no sign-in screen on the home network
    ];
    ```
-   Don't create an admin account: they arrive from the Shed. For updates, add the nightly update to cron (`15 3 * * * php /path/to/tools/update.php`). It doesn't need the reports cron job.
+   Don't create an admin account: they arrive from the Shed. Add to cron:
+   ```
+   15 3 * * * php /path/to/tools/update.php
+   40 4 2 * * php /path/to/tools/geo_update.php
+   ```
+   and run `php tools/geo_update.php` once now. It doesn't need the reports cron job.
 3. **On the Shed PC**: add to `config.php`:
    ```php
-   'sync_url' => 'http://home-server.your-tailnet.ts.net/sync.php',   // or https://… on the internet
+   'sync_url' => 'https://signin.example.org/sync.php',   // or http://home-server.your-tailnet.ts.net/sync.php over Tailscale
    'sync_key' => 'THE KEY',
    ```
-   Then run `windows\install-tasks.ps1` again (as administrator) to add the **backup copy** task. It runs `tools\sync.php --loop 290` every 5 minutes, which checks for changes every 5 seconds.
-4. **Check it**: `php tools\sync.php` sends straight away and says what happened. `php tools\sync.php --status` shows when the backup copy was last reached. The Shed's **Settings** page has a **Backup copy at another site** section with the same details and a **Send now** button. Admins at the Shed see a warning at the top of the admin pages if the backup copy can't be reached for 15 minutes.
-5. Open the home server's address: it should say **Backup copy**. Sign in to its admin pages with a Shed admin account.
+   Then run `windows\install-tasks.ps1` again (as administrator) to add the task that keeps the copies in step. It runs `tools\sync.php --loop 290` every 5 minutes, which checks for changes every 5 seconds.
+4. **Check it**: `php tools\sync.php` swaps changes straight away and says what happened; `php tools\sync.php --status` (on either computer) shows when they were last in touch. The **Settings** page on both has a **Second copy at another site** section; on the Shed PC it has a **Swap changes now** button.
+5. Open the home server's address and sign in to the admin pages with a Shed admin account (one with its own password, if you are not on the home network).
 
-The two computers' clocks must be within 10 minutes of each other (Windows and Linux set their clocks automatically). Keep both on the same version. They both update from GitHub every night, and if the backup copy is a version behind, it skips anything it doesn't have room for yet and catches up with a full copy after its update.
+The two computers' clocks must be right (within 10 minutes of each other, and "most recent change wins" relies on them: Windows and Linux set their clocks automatically). Keep both on the same version. They both update from GitHub every night; if one is a version behind, it skips anything it doesn't have room for yet and catches up at the next full swap after its update.
+
+### Who can reach it
+
+**The sign-in screen only works at the Shed.** On every copy it works on the computer itself and on its local network (unless `'kiosk_allow_local' => false`), and from the addresses listed on the **Settings** page under **Where the sign-in screen can be used**. Put the Shed's **No-IP name** there (for example `mensshed.ddns.net`): it is looked up every few minutes, so it keeps working when the fibre's address changes. If the Shed PC ever fails, the tablet at the Shed can then use the second copy's sign-in screen instead. Anyone else sees "Sign in at the Shed" (the admin pages still work). On a computer with no second copy and an empty list, the screen works from anywhere, as before.
+
+**Only from Guernsey.** With `'geo_countries' => ['GG']` in `config.php`, the whole site answers only internet addresses in Guernsey, plus the computer itself, local networks, Tailscale and the Shed's addresses above. Everyone else gets "This site can only be used from Guernsey". The list of Guernsey addresses comes from the free **DB-IP** country list (IP Geolocation by [DB-IP](https://db-ip.com), CC BY 4.0), downloaded by `tools/geo_update.php` into `data/geo.json`; they publish a new one each month, hence the monthly cron line. If the list is missing, outside addresses are refused (local networks still work). `php tools/geo_update.php --check 1.2.3.4` says whether an address would be let in. IP location lists are good at country level but not perfect: if a Guernsey phone or broadband address is turned away, add `'JE'` or `'GB'` or ask for it to be added to the Shed list. `sync.php` is left out of the country check, as it only accepts messages signed with the key.
+
+**Behind a reverse proxy** (nginx, Caddy, Apache…), list the proxy's address in `'trusted_proxies'` so the visitor's own address is used. The proxy must pass it on, for example in nginx:
+```nginx
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+proxy_set_header Host $host;
+```
+(Caddy does this by itself.) If a request comes from the proxy without an address, it is treated as an unknown outside address, so it is turned away rather than let in. Use https on the proxy: the Shed PC refuses to send over plain http except to local network or Tailscale addresses.
 
 ## Privacy notes
 
@@ -196,7 +216,7 @@ ADMIN_PASSWORD=testpassword123 node tests/e2e.js
 node tests/sync_test.js
 ```
 
-`node tests/sync_test.js` tests the backup copy: a Shed PC and a backup copy side by side, sign-ins, deletions, photos, wrong keys, replayed and missed messages, and the out-of-date warning.
+`node tests/sync_test.js` tests the second copy: a Shed PC and a second copy (behind a pretend reverse proxy) side by side, changes both ways, most recent change wins, deletions, photos, wrong keys, forged and replayed messages, a second copy rebuilt from scratch, the out-of-touch warning, the sign-in screen only at the Shed and the Guernsey-only restriction.
 
 `node tests/e2e.js` runs a temporary copy of the site with its own database and a pretend mail server, then walks through the sign-in screen in a browser (food, health and safety, emails, closed hours, demo mode) and the admin pages (adding people, CSV import, reports, after-session and weekly email reports). Needs Node.js with Playwright and Chromium.
 
@@ -206,6 +226,7 @@ node tests/sync_test.js
 - `public/admin/index.php`, `lib/admin_pages.php`, `lib/reports.php`: the back office and reports.
 - `lib/db.php`: database tables, starter data and default settings. `lib/sessions.php`: opening times. `lib/mail.php`: email.
 - `public/cron.php`, `tools/cron.php`: send due reports. `tools/create_admin.php`: make or reset an admin from the command line.
-- `lib/sync.php`, `public/sync.php`, `tools/sync.php`: the backup copy at another site.
+- `lib/sync.php`, `public/sync.php`, `tools/sync.php`: the second copy at another site.
+- `lib/access.php`, `tools/geo_update.php`: who may reach the site (sign-in screen only at the Shed, Guernsey only, reverse proxies).
 - `tools/backup.php`: safe database backup. `tools/update.php`: update from GitHub with automatic roll-back.
 - `windows/install-tasks.ps1`: registers the Windows scheduled tasks.

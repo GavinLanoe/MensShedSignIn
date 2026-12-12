@@ -22,7 +22,7 @@ function db(): PDO
     $pdo->exec('PRAGMA journal_mode = WAL');
     migrate($pdo);
     // A backup copy gets everything from the main copy, so it starts empty (no starter accounts or test people).
-    if (!is_copy() && !$pdo->query("SELECT 1 FROM settings WHERE key = 'seeded'")->fetch()) {
+    if (sync_mode() !== 'second' && !$pdo->query("SELECT 1 FROM settings WHERE key = 'seeded'")->fetch()) {
         seed($pdo);
     }
     return $pdo;

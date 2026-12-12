@@ -299,9 +299,9 @@ function send_report(array $recipients, string $subject, string $body): string
 /** Claim a report for a period (so it is only ever sent once), send it, and record the result. */
 function send_logged(string $kind, int $refId, string $periodKey, array $recipients, string $subject, string $body): ?string
 {
-    $claim = db()->prepare('INSERT OR IGNORE INTO report_log (kind, ref_id, period_key, sent_at, recipients, status) VALUES (?, ?, ?, ?, ?, ?)');
-    $claim->execute([$kind, $refId, $periodKey, date('Y-m-d H:i:s'), implode(', ', $recipients), 'sending']);
-    if ($claim->rowCount() === 0) {
+    $claimed = insert_row('report_log', ['kind' => $kind, 'ref_id' => $refId, 'period_key' => $periodKey,
+        'sent_at' => date('Y-m-d H:i:s'), 'recipients' => implode(', ', $recipients), 'status' => 'sending'], true);
+    if ($claimed === 0) {
         return null; // already done
     }
     $status = send_report($recipients, $subject, $body);
@@ -317,8 +317,8 @@ function send_logged(string $kind, int $refId, string $periodKey, array $recipie
  */
 function run_due_reports(?DateTimeImmutable $now = null): array
 {
-    if (is_copy()) {
-        return []; // the Shed PC sends the reports
+    if (is_second_site()) {
+        return []; // only the Shed PC sends the reports, so they are not sent twice
     }
     $now = $now ?? new DateTimeImmutable('now');
     $done = [];
@@ -535,8 +535,7 @@ function page_schedules(): void
             ];
             $f['send_day'] = $f['frequency'] === 'monthly' ? max(1, min(28, $f['send_day'])) : max(1, min(7, $f['send_day']));
             if ($act === 'add') {
-                db()->prepare('INSERT INTO scheduled_reports (' . implode(',', array_keys($f)) . ') VALUES (' . implode(',', array_fill(0, count($f), '?')) . ')')
-                    ->execute(array_values($f));
+                insert_row('scheduled_reports', $f);
             } else {
                 $set = implode(', ', array_map(fn($k) => "$k = ?", array_keys($f)));
                 db()->prepare("UPDATE scheduled_reports SET $set WHERE id = ?")->execute([...array_values($f), $id]);

@@ -1,61 +1,87 @@
-// Backup copy test: a main copy (the Shed PC) and a backup copy (e.g. a web server at home) side by side.
+// Two copies test: the Shed PC and a second copy (e.g. a web server at home, behind a reverse proxy), both in use.
+// Also: the sign-in screen only at the Shed, and the second copy only from Guernsey.
 // Run:  node tests/sync_test.js   (needs PHP 8.1+ with pdo_sqlite, and Playwright with Chromium)
 const { chromium } = require('playwright');
-const { spawn, execFileSync, spawnSync } = require('child_process');
+const { spawn, execFileSync, spawnSync, execFile } = require('child_process');
 const crypto = require('crypto');
+const http = require('http');
 const zlib = require('zlib');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
-const MAIN_PORT = 8093, COPY_PORT = 8094;
-const MAIN = `http://127.0.0.1:${MAIN_PORT}`, COPY = `http://127.0.0.1:${COPY_PORT}`;
+const SHED_PORT = 8093, HOME_PORT = 8094, FAKE_PORT = 8095;
+const SHED = `http://127.0.0.1:${SHED_PORT}`, HOME = `http://127.0.0.1:${HOME_PORT}`;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shed-sync-'));
 const KEY = crypto.randomBytes(32).toString('hex');
-const mainEnv = { ...process.env, SHED_DB_PATH: path.join(tmp, 'main.sqlite'), SHED_SYNC_URL: COPY + '/sync.php', SHED_SYNC_KEY: KEY };
-const copyEnv = { ...process.env, SHED_DB_PATH: path.join(tmp, 'copy.sqlite'), SHED_ROLE: 'copy', SHED_SYNC_KEY: KEY };
+// Pretend country list: 203.0.113.0/24 is in Guernsey, 198.51.100.0/24 is not.
+const geoFile = path.join(tmp, 'geo.json');
+fs.writeFileSync(geoFile, JSON.stringify({ countries: ['GG'], made: '2026-12', v4: [['cb007100', 'cb0071ff', 'GG']], v6: [] }));
+const shedEnv = { ...process.env, SHED_DB_PATH: path.join(tmp, 'shed.sqlite'), SHED_SYNC_URL: HOME + '/sync.php', SHED_SYNC_KEY: KEY };
+// The second copy: behind a reverse proxy on the same machine, Guernsey only, no sign-in screen on its own network.
+const homeEnv = { ...process.env, SHED_DB_PATH: path.join(tmp, 'home.sqlite'), SHED_SYNC_KEY: KEY, SHED_TRUSTED_PROXIES: '127.0.0.1',
+  SHED_GEO_COUNTRIES: 'GG', SHED_GEO_FILE: geoFile, SHED_KIOSK_LOCAL: '0' };
 let failures = 0, passes = 0;
 const check = (ok, what) => { if (ok) passes++; else failures++; console.log((ok ? 'PASS ' : 'FAIL ') + what); };
 const sqlIn = (env) => (q, p = []) => JSON.parse(execFileSync('php', [path.join(ROOT, 'tests/sql.php'), q, JSON.stringify(p)], { env }).toString());
-const mainSql = sqlIn(mainEnv), copySql = sqlIn(copyEnv);
-const sync = (args = [], env = mainEnv) => {
-  const r = spawnSync('php', [path.join(ROOT, 'tools/sync.php'), ...args], { env });
-  return r.stdout.toString().trim();
-};
+const shedSql = sqlIn(shedEnv), homeSql = sqlIn(homeEnv);
+const php = (env, code) => execFileSync('php', ['-r', `require '${ROOT}/lib/bootstrap.php'; ${code}`], { env }).toString();
+const sync = (args = [], env = shedEnv) => spawnSync('php', [path.join(ROOT, 'tools/sync.php'), ...args], { env }).stdout.toString().trim();
+const n = (sql, q) => sql(q)[0].n;
+const tick = () => new Promise((r) => setTimeout(r, 15)); // so the next change is later to the millisecond
 
 (async () => {
   const servers = [
-    spawn('php', ['-S', `127.0.0.1:${MAIN_PORT}`, '-t', path.join(ROOT, 'public')], { env: mainEnv, stdio: 'ignore' }),
-    spawn('php', ['-S', `127.0.0.1:${COPY_PORT}`, '-t', path.join(ROOT, 'public')], { env: copyEnv, stdio: 'ignore' }),
+    spawn('php', ['-S', `127.0.0.1:${SHED_PORT}`, '-t', path.join(ROOT, 'public')], { env: shedEnv, stdio: 'ignore' }),
+    spawn('php', ['-S', `127.0.0.1:${HOME_PORT}`, '-t', path.join(ROOT, 'public')], { env: homeEnv, stdio: 'ignore' }),
   ];
   await new Promise((r) => setTimeout(r, 800));
-  let browser;
+  let browser, fake;
   try {
-    mainSql('SELECT 1');
+    shedSql('SELECT 1');
     const today = Number(execFileSync('php', ['-r', "echo date('N');"]).toString());
-    mainSql("UPDATE sessions SET weekday = ?, start_time = '00:00', end_time = '23:59' WHERE name LIKE 'Saturday%'", [today]);
-    mainSql("UPDATE settings SET value = '0' WHERE key = 'osk'");
+    shedSql("UPDATE sessions SET weekday = ?, start_time = '00:00', end_time = '23:59' WHERE name LIKE 'Saturday%'", [today]);
+    shedSql("UPDATE settings SET value = '0' WHERE key = 'osk'");
     browser = await chromium.launch();
     const errs = [];
+    // Visitors to the second copy come through the reverse proxy, which passes on their address.
+    const from = async (ip) => {
+      const ctx = await browser.newContext({ extraHTTPHeaders: ip ? { 'X-Forwarded-For': ip } : {}, viewport: { width: 1024, height: 768 } });
+      const p = await ctx.newPage();
+      p.on('pageerror', (e) => errs.push(e.message));
+      return p;
+    };
 
-    // The backup copy before anything has arrived
-    const cp = await browser.newPage();
-    cp.on('pageerror', (e) => errs.push(e.message));
-    await cp.goto(COPY + '/');
-    check((await cp.textContent('h1')) === 'Backup copy' && !(await cp.$('#s-home')), 'the backup copy has no sign-in screen, just a note saying what it is');
-    check(copySql('SELECT COUNT(*) n FROM members')[0].n === 0 && copySql('SELECT COUNT(*) n FROM admins')[0].n === 0,
-      'a new backup copy starts empty (no starter accounts or test people)');
-    await cp.goto(COPY + '/admin/');
-    check((await cp.textContent('main')).includes('Nothing has arrived from the Shed PC yet'), 'its admin pages say they are waiting for the first copy (no account set-up)');
-    const lookup = await cp.request.post(COPY + '/api.php?action=lookup', { data: { first_name: 'Dave', postcode: '2AB', kind: 'member' } });
-    check(lookup.status() === 403, 'nobody can sign in on the backup copy');
-    check((await (await cp.request.get(COPY + '/api.php?action=status')).json()).copy === true, 'it still answers the status check that the nightly update uses');
+    // ----- Who may reach the second copy -----
+    const lan = await from('192.168.1.20');
+    let r = await lan.goto(HOME + '/admin/');
+    check(r.status() === 200 && (await lan.textContent('main')).includes('Nothing has arrived from the Shed PC yet'),
+      'a new second copy starts empty and its admin pages say they are waiting for the Shed PC');
+    check(n(homeSql, 'SELECT COUNT(*) n FROM members') === 0 && n(homeSql, 'SELECT COUNT(*) n FROM admins') === 0, 'no starter accounts or test people on it');
+    const gb = await from('198.51.100.5');
+    r = await gb.goto(HOME + '/admin/');
+    check(r.status() === 403 && (await gb.textContent('body')).includes('only be used from Guernsey'), 'an address outside Guernsey is turned away');
+    const gg = await from('203.0.113.9');
+    r = await gg.goto(HOME + '/admin/');
+    check(r.status() === 200, 'an address in Guernsey gets in');
+    const spoof = await from('203.0.113.9, 198.51.100.5');
+    check((await spoof.goto(HOME + '/admin/')).status() === 403, 'a made-up Guernsey address added in front by the visitor does not help');
+    const noHeader = await from(null);
+    check((await noHeader.goto(HOME + '/admin/')).status() === 403, 'if the proxy passes on no address, nobody is let in (not taken for this computer)');
+    check((await gg.goto(HOME + '/')).status() === 403 && (await gg.textContent('h1')) === 'Sign in at the Shed', 'the sign-in screen does not work away from the Shed');
+    r = await gg.request.post(HOME + '/api.php?action=lookup', { data: { first_name: 'Dave', postcode: '2AB', kind: 'member' } });
+    check(r.status() === 403, 'and nor does its API');
+    check((await lan.goto(HOME + '/')).status() === 403, 'nor on the home network, when kiosk_allow_local is off');
+    check(php({ ...homeEnv, SHED_GEO_FILE: path.join(tmp, 'none.json') }, "echo json_encode([geo_allowed('203.0.113.9'), geo_allowed('192.168.1.5'), geo_allowed('100.101.1.2')]);")
+      === '[false,true,true]', 'with no country list, outside addresses are refused but the home network and Tailscale still work');
+    check(php(homeEnv, "echo json_encode(kiosk_entry_addresses('localhost'));").includes('127.0.0.1'), 'a host name (like a No-IP name) is looked up');
+    check(php(homeEnv, "echo json_encode([ip_is_local_host('homeserver.local'), ip_is_local_host('pc.tail1234.ts.net'), ip_is_local_host('192.168.1.4'), ip_is_local_host('example.com'), ip_is_local_host('8.8.8.8')]);")
+      === '[true,true,true,false,false]', 'plain http is only allowed to local names and addresses');
 
-    // Main copy: Dave signs in
-    const kiosk = await browser.newPage({ viewport: { width: 1024, height: 768 } });
-    kiosk.on('pageerror', (e) => errs.push(e.message));
-    await kiosk.goto(MAIN + '/');
+    // ----- First exchange -----
+    const kiosk = await from(null);
+    await kiosk.goto(SHED + '/');
     await kiosk.waitForSelector('#s-home:not([hidden])');
     const signIn = async (first, pc) => {
       await kiosk.click('#s-home [data-mode=member]');
@@ -69,110 +95,183 @@ const sync = (args = [], env = mainEnv) => {
     };
     await signIn('Dave', '2AB');
     await signIn('John', '8LS');
-    check(sync([], { ...mainEnv, SHED_SYNC_URL: '' }).includes('not set up'), 'without a sync_url nothing is sent');
-    check(sync(['--status'], { ...mainEnv, SHED_SYNC_URL: '' }).includes('No backup copy is set up'), 'the status says no backup copy is set up');
-    check(sync([], { ...mainEnv, SHED_SYNC_URL: 'http://example.com/sync.php' }).includes('https://'), 'plain http:// to an internet address is refused');
+    check(shedSql('SELECT id FROM signins').every((x) => x.id % 2 === 1), 'new rows on the Shed PC get odd numbers');
+    check(sync([], { ...shedEnv, SHED_SYNC_URL: 'http://example.com/sync.php' }).includes('https://'), 'plain http:// to an internet address is refused');
+    check(sync(['--status'], { ...shedEnv, SHED_SYNC_KEY: '' }).includes('No second copy'), 'the status says when there is no second copy');
 
     let out = sync();
-    check(out.includes('Sent everything'), 'the first message sends everything: ' + out);
-    check(copySql('SELECT COUNT(*) n FROM members')[0].n === mainSql('SELECT COUNT(*) n FROM members')[0].n
-      && copySql('SELECT COUNT(*) n FROM signins')[0].n === 2 && copySql('SELECT COUNT(*) n FROM admins')[0].n === 4, 'people, sign-ins and admin accounts are copied');
+    check(out.includes('Swapped everything'), 'the first exchange swaps everything: ' + out);
+    check(n(homeSql, 'SELECT COUNT(*) n FROM members') === n(shedSql, 'SELECT COUNT(*) n FROM members')
+      && n(homeSql, 'SELECT COUNT(*) n FROM signins') === 2 && n(homeSql, 'SELECT COUNT(*) n FROM admins') === 4, 'people, sign-ins and admin accounts are copied');
+    check(sync().includes('Still in touch'), 'with nothing new it just stays in touch');
+
+    // ----- In a fire: an admin opens the second copy from home -----
+    await gg.goto(HOME + '/admin/');
+    await gg.fill('input[name=username]', 'chair'); await gg.fill('input[name=password]', 'shed2026'); await gg.click('button.primary');
+    check((await gg.textContent('main')).includes('only works at the Shed'), 'the shared starter password does not work from outside the Shed\'s network');
+    await lan.goto(HOME + '/admin/');
+    await lan.fill('input[name=username]', 'chair'); await lan.fill('input[name=password]', 'shed2026'); await lan.click('button.primary');
+    check(!!(await lan.$('#logout')), 'it does on the home network (or Tailscale)');
+    shedSql("UPDATE admins SET password_hash = ?, starter_password = 0, must_change_password = 0 WHERE username = 'chair'",
+      [execFileSync('php', ['-r', "echo password_hash('chair-own-pass1', PASSWORD_DEFAULT);"]).toString()]);
+    sync();
+    await gg.goto(HOME + '/admin/');
+    await gg.fill('input[name=username]', 'chair'); await gg.fill('input[name=password]', 'chair-own-pass1'); await gg.click('button.primary');
+    check(!!(await gg.$('#logout')), 'a password changed at the Shed works at home a few seconds later');
+    await gg.goto(HOME + '/admin/?p=here');
+    const main = await gg.textContent('main');
+    check(main.includes('Dave Le Page') && main.includes('John Mahy'), "Who's here on the second copy lists the people at the Shed");
+    check(main.includes('Last in touch with the Shed PC') && !(await gg.$('main p.flash.error')), 'and says when it was last in touch with the Shed PC');
+    await gg.click('#show-all-contacts');
+    check((await gg.textContent('table.here')).includes('Sue Le Page (wife)'), 'with their emergency contacts');
+
+    // ----- Changes on the second copy go back to the Shed -----
+    const daveRow = await gg.$('tr:has-text("Dave Le Page")');
+    await Promise.all([gg.waitForNavigation(), (await daveRow.$('button:has-text("Sign out")')).click()]);
+    check(homeSql("SELECT signout_time FROM signins WHERE member_name = 'Dave Le Page'")[0].signout_time !== '', 'an admin can sign someone out on the second copy');
+    const evenId = Number(php(homeEnv, "echo insert_row('members', ['first_name' => 'Home', 'last_name' => 'Person', 'postcode' => 'GY1 1AA', 'created_at' => date('Y-m-d H:i:s')]);"));
+    const oddId = Number(php(shedEnv, "echo insert_row('members', ['first_name' => 'Shed', 'last_name' => 'Person', 'postcode' => 'GY2 2BB', 'created_at' => date('Y-m-d H:i:s')]);"));
+    check(evenId % 2 === 0 && oddId % 2 === 1, `people added on both at once get even (${evenId}) and odd (${oddId}) numbers`);
+    php(homeEnv, `$im = imagecreatetruecolor(50, 50); ob_start(); imagejpeg($im); $j = ob_get_clean();
+      $q = db()->prepare("UPDATE admins SET photo = ?, photo_at = 'x' WHERE username = 'chair'"); $q->bindValue(1, $j, PDO::PARAM_LOB); $q->execute();
+      set_setting('site_name', 'Shed Guernsey'); set_setting('last_cron', '123');`);
     out = sync();
-    check(out.includes('Still in touch'), 'with nothing new it just says it is still in touch: ' + out);
+    check(/Sent \d+ changes?, received [1-9]/.test(out), 'the next exchange sends and receives just the changes: ' + out);
+    check(shedSql("SELECT signout_time FROM signins WHERE member_name = 'Dave Le Page'")[0].signout_time !== '', 'signing out on the second copy reaches the Shed');
+    check(n(shedSql, "SELECT COUNT(*) n FROM members WHERE first_name IN ('Home', 'Shed')") === 2
+      && n(homeSql, "SELECT COUNT(*) n FROM members WHERE first_name IN ('Home', 'Shed')") === 2, 'both new people are on both computers: no clash');
+    check(homeSql("SELECT hex(photo) h FROM admins WHERE username = 'chair'")[0].h === shedSql("SELECT hex(photo) h FROM admins WHERE username = 'chair'")[0].h,
+      'a committee photo added at home reaches the Shed exactly');
+    check(shedSql("SELECT value FROM settings WHERE key = 'site_name'")[0].value === 'Shed Guernsey', 'settings changed at home reach the Shed');
+    check(n(shedSql, "SELECT COUNT(*) n FROM settings WHERE key = 'last_cron' AND value = '123'") === 0, "each computer's own settings are left alone");
 
-    // In a fire: an admin opens the backup copy
-    await cp.goto(COPY + '/admin/');
-    await cp.fill('input[name=username]', 'chair'); await cp.fill('input[name=password]', 'shed2026'); await cp.click('button.primary');
-    check((await cp.textContent('h1')) === "Who's here", 'admins sign in with their Shed username and password, and land on Who\'s here');
-    const here = await cp.textContent('table.here');
-    check(here.includes('Dave Le Page') && here.includes('John Mahy'), 'Who\'s here on the backup copy lists the people at the Shed');
-    await cp.click('#show-all-contacts');
-    check((await cp.textContent('table.here')).includes('Sue Le Page (wife)') && (await cp.textContent('table.here')).includes('sweets in his jacket'),
-      'their emergency contacts and notes are there');
-    const banner = await cp.textContent('.copy-banner');
-    check(banner.includes('Backup copy') && banner.includes('just now') && !(await cp.$('.copy-banner.stale')), 'every page says it is the backup copy and how up to date it is');
-    check(!(await cp.$('main button:has-text("Sign out")')) && !(await cp.$('text=Sign everyone out')) && !(await cp.$('text=Start an extra session')),
-      'no buttons that would change anything');
-    const csrf = await cp.getAttribute('input[name=csrf]', 'value').catch(() => null);
-    const tok = csrf || (await cp.evaluate(() => (document.querySelector('input[name=csrf]') || {}).value || ''));
-    await cp.request.post(COPY + '/admin/?p=here', { form: { csrf: tok, action: 'signout_all' } });
-    check(copySql("SELECT COUNT(*) n FROM signins WHERE signout_time = ''")[0].n === 2, 'changes sent to the backup copy by hand are refused');
-    await cp.goto(COPY + '/admin/?p=members');
-    check((await cp.textContent('main')).includes('Mike Robin'), 'the other admin pages can be read');
+    // ----- The same thing changed on both: the most recent change wins -----
+    shedSql("UPDATE members SET phone = 'shed first' WHERE first_name = 'Mike'"); await tick();
+    homeSql("UPDATE members SET phone = 'home later' WHERE first_name = 'Mike'"); await tick();
+    homeSql("UPDATE members SET notes = 'home first' WHERE first_name = 'John'"); await tick();
+    shedSql("UPDATE members SET notes = 'shed later' WHERE first_name = 'John'");
+    sync();
+    const both = (q) => [shedSql(q)[0], homeSql(q)[0]].map((x) => Object.values(x)[0]);
+    check(both("SELECT phone FROM members WHERE first_name = 'Mike'").every((v) => v === 'home later'), "changed at the Shed, then at home: home's change is kept on both");
+    check(both("SELECT notes FROM members WHERE first_name = 'John'").every((v) => v === 'shed later'), "changed at home, then at the Shed: the Shed's change is kept on both");
 
-    // Back at the Shed: Dave leaves, someone is removed, a committee photo is added
-    await kiosk.click('#s-home [data-mode=signout]');
-    await kiosk.fill('#first', 'Dave'); await kiosk.fill('#pc', '2AB'); await kiosk.click('#f-login button');
-    await kiosk.waitForSelector('#s-done:not([hidden])');
-    mainSql("DELETE FROM members WHERE first_name = 'Tony'");
-    execFileSync('php', ['-r', `require '${ROOT}/lib/bootstrap.php';
-      $im = imagecreatetruecolor(50, 50); ob_start(); imagejpeg($im); $j = ob_get_clean();
-      $q = db()->prepare("UPDATE admins SET photo = ?, photo_at = 'x', member_id = 1 WHERE username = 'chair'");
-      $q->bindValue(1, $j, PDO::PARAM_LOB); $q->execute();
-      set_setting('site_name', 'Shed Guernsey'); set_setting('last_cron', '123');`], { env: mainEnv });
-    out = sync();
-    check(/Sent \d+ changes/.test(out), 'later messages send only what changed: ' + out);
-    check(copySql("SELECT signout_time FROM signins WHERE member_name = 'Dave Le Page'")[0].signout_time !== '', 'signing out reaches the backup copy');
-    check(copySql("SELECT COUNT(*) n FROM members WHERE first_name = 'Tony'")[0].n === 0, 'removing a person reaches it too');
-    check(copySql("SELECT hex(photo) h FROM admins WHERE username = 'chair'")[0].h === mainSql("SELECT hex(photo) h FROM admins WHERE username = 'chair'")[0].h,
-      'committee photos are copied exactly');
-    check(copySql("SELECT value FROM settings WHERE key = 'site_name'")[0].value === 'Shed Guernsey', 'settings are copied');
-    check(copySql("SELECT COUNT(*) n FROM settings WHERE key = 'last_cron' AND value = '123'")[0].n === 0, "each computer's own settings are left alone");
-    await cp.goto(COPY + '/admin/?p=here');
-    check(!(await cp.textContent('main')).includes('Dave Le Page') || (await cp.textContent('h2:has-text("Signed out today") + table')).includes('Dave'),
-      'Who\'s here on the backup copy moves Dave to "Signed out today"');
+    // ----- Removing -----
+    homeSql("DELETE FROM members WHERE first_name = 'Home'");
+    shedSql("DELETE FROM members WHERE first_name = 'Tony'");
+    sync();
+    check(n(shedSql, "SELECT COUNT(*) n FROM members WHERE first_name = 'Home'") === 0, 'removing a person at home removes them at the Shed');
+    check(n(homeSql, "SELECT COUNT(*) n FROM members WHERE first_name = 'Tony'") === 0, 'and the other way round');
+    check(n(shedSql, 'SELECT COUNT(*) n FROM members') === n(homeSql, 'SELECT COUNT(*) n FROM members'), 'both have the same people');
 
-    // Problems
-    out = sync([], { ...mainEnv, SHED_SYNC_KEY: 'x'.repeat(40) });
+    // ----- The sign-in screen only at the Shed -----
+    const ad = await from(null);
+    await ad.goto(SHED + '/admin/');
+    await ad.fill('input[name=username]', 'chair'); await ad.fill('input[name=password]', 'chair-own-pass1'); await ad.click('button.primary');
+    await ad.goto(SHED + '/admin/?p=settings');
+    check((await ad.textContent('#kiosk-place')).includes('Your address now: 127.0.0.1'), 'Settings shows "your address now"');
+    await ad.fill('#kiosk-place textarea', 'not an address!');
+    await ad.click('#kiosk-place button.primary');
+    check((await ad.textContent('.flash')).includes('do not look like'), 'nonsense is refused');
+    await ad.goto(SHED + '/admin/?p=settings');
+    await ad.fill('#kiosk-place textarea', '203.0.113.7\nlocalhost');
+    await ad.click('#kiosk-place button.primary');
+    check((await ad.textContent('.flash')).includes('203.0.113.7'), "the Shed's address (or No-IP name) is saved");
+    sync();
+    const shedNet = await from('203.0.113.7');
+    r = await shedNet.goto(HOME + '/');
+    check(r.status() === 200 && !!(await shedNet.$('#s-home')), "the list reaches the second copy: from the Shed's address, its sign-in screen works (if the Shed PC fails)");
+    const neighbour = await from('203.0.113.8');
+    check((await neighbour.goto(HOME + '/')).status() === 403, 'another Guernsey address still cannot use the sign-in screen');
+    check(php({ ...homeEnv, SHED_GEO_COUNTRIES: 'JE' }, "echo json_encode([geo_allowed('203.0.113.7'), geo_allowed('203.0.113.8')]);") === '[true,false]',
+      "the Shed's own address is always let in, whatever the country list says");
+
+    // ----- Problems -----
+    out = sync([], { ...shedEnv, SHED_SYNC_KEY: 'x'.repeat(40) });
     check(out.includes('keys on the two computers do not match'), 'a wrong key is refused: ' + out);
     check(sync(['--status']).includes('Last problem'), 'and the problem is shown in the status');
-    mainSql("UPDATE sync_state SET value = ? WHERE key = 'last_ok_at'", [String(Math.floor(Date.now() / 1000) - 3600)]);
-    const ad = await browser.newPage();
-    await ad.goto(MAIN + '/admin/');
-    await ad.fill('input[name=username]', 'chair'); await ad.fill('input[name=password]', 'shed2026'); await ad.click('button.primary');
-    check((await ad.textContent('body')).includes('has not been reached since'), 'Shed admins are warned when the backup copy has not been reached for a while');
-    await ad.goto(MAIN + '/admin/?p=settings');
-    check((await ad.textContent('#backup-copy')).includes('127.0.0.1') && (await ad.textContent('#backup-copy')).includes('Last problem'),
-      'the Settings page shows the backup copy and the last problem');
-    await ad.click('#backup-copy button:has-text("Send now")');
-    check((await ad.textContent('.flash')).includes('Still in touch') || (await ad.textContent('.flash')).includes('Sent'), '"Send now" sends straight away');
-    check(!(await ad.textContent('body')).includes('has not been reached since'), 'and the warning goes');
+    shedSql("UPDATE sync_state SET value = ? WHERE key = 'last_ok_at'", [String(Math.floor(Date.now() / 1000) - 3600)]);
+    await ad.goto(SHED + '/admin/');
+    check(((await ad.textContent('.sync-banner').catch(() => '')) || '').includes('Not in touch with the second copy'), 'Shed admins are warned when the second copy has not been reached for a while');
+    await ad.goto(SHED + '/admin/?p=settings');
+    check((await ad.textContent('#second-copy')).includes('127.0.0.1') && (await ad.textContent('#second-copy')).includes('Last problem'),
+      'the Settings page shows the second copy and the last problem');
+    await ad.click('#second-copy button:has-text("Swap changes now")');
+    check(/Still in touch|Sent|Swapped/.test(await ad.textContent('.flash')), '"Swap changes now" works straight away');
+    check(!(await ad.$('.sync-banner')), 'and the warning goes');
 
-    // A forged, replayed or out-of-order message
+    // A fake second copy that answers without the key's signature
+    fake = http.createServer((req, res) => { req.resume(); req.on('end', () => { res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ ok: true, node: 'x', seq: 0, full: true, items: [{ t: 'members', k: '1', ts: 9e15, n: 'z', d: 1, row: null }] })); }); });
+    await new Promise((res) => fake.listen(FAKE_PORT, '127.0.0.1', res));
+    out = await new Promise((res) => execFile('php', [path.join(ROOT, 'tools/sync.php')], { env: { ...shedEnv, SHED_SYNC_URL: `http://127.0.0.1:${FAKE_PORT}/sync.php` } },
+      (e, stdout) => res(String(stdout).trim())));
+    check(out.includes('not signed with the right key') && n(shedSql, 'SELECT COUNT(*) n FROM members WHERE id = 1') === 1,
+      'an answer not signed with the key is ignored (so a fake second copy cannot change the Shed): ' + out);
+
+    // Forged, replayed or old messages sent to the second copy
     const post = async (msg, time = Math.floor(Date.now() / 1000), key = KEY) => {
       const body = zlib.gzipSync(JSON.stringify(msg));
       const sig = crypto.createHmac('sha256', key).update(Buffer.concat([Buffer.from(time + '\n'), body])).digest('hex');
-      const r = await cp.request.post(COPY + '/sync.php', { data: body, headers: { 'Content-Type': 'application/octet-stream', 'X-Sync-Time': String(time), 'X-Sync-Signature': sig } });
-      return [r.status(), await r.json()];
+      const res = await noHeader.request.post(HOME + '/sync.php', { data: body, headers: { 'Content-Type': 'application/octet-stream', 'X-Sync-Time': String(time), 'X-Sync-Signature': sig } });
+      const text = await res.text();
+      const sigOk = res.headers()['x-sync-signature'] === crypto.createHmac('sha256', KEY).update(res.headers()['x-sync-time'] + '\n' + text).digest('hex');
+      return [res.status(), JSON.parse(text), sigOk];
     };
-    const st = Object.fromEntries(copySql('SELECT key, value FROM sync_state').map((r) => [r.key, r.value]));
-    const base = { v: 1, source_id: st.source_id, from_seq: Number(st.last_seq), to_seq: Number(st.last_seq), full: false, main_time: '' };
-    let [code, ans] = await post({ ...base, sent_at: '1.0', changes: [] });
-    check(code === 409 && !ans.ok, 'an old message sent again is ignored');
-    [code] = await post({ ...base, sent_at: String(Date.now() / 1000), changes: [] }, Math.floor(Date.now() / 1000) - 3600);
+    const st = Object.fromEntries(homeSql('SELECT key, value FROM sync_state').map((x) => [x.key, x.value]));
+    const base = { v: 2, node: st.peer_node, peer_node: st.node_id, cursor: 0, full: false, items: [] };
+    let [code, ans, sigOk] = await post({ ...base, sent_at: '1.0' });
+    check(code === 409 && !ans.ok, 'an old message sent again is ignored (sync.php is reached without a Guernsey address: it checks the key instead)');
+    [code] = await post({ ...base, sent_at: String(Date.now() / 1000) }, Math.floor(Date.now() / 1000) - 3600);
     check(code === 401, 'a message with a time far off is refused');
-    [code] = await post({ ...base, sent_at: String(Date.now() / 1000), full: true, tables: {} }, undefined, 'y'.repeat(64));
-    check(code === 401 && copySql('SELECT COUNT(*) n FROM members')[0].n > 0, 'a message signed with another key changes nothing');
-    [code, ans] = await post({ ...base, to_seq: base.to_seq + 50, sent_at: String(Date.now() / 1000), changes: [{ t: 'members', k: '1', row: { id: 1, first_name: 'Dave', last_name: 'Le Page', postcode: 'GY1 2AB', created_at: 'x', shoe_size: 9 } }] });
-    check(code === 200 && ans.note.includes('members.shoe_size'), 'columns the backup copy does not have yet are skipped, with a note');
-    // That message jumped ahead, so the main copy's next one no longer follows on: it sends everything again.
-    mainSql("UPDATE members SET phone = '01481 111111' WHERE first_name = 'Mike'");
-    out = sync();
-    check(out.includes('Sent everything') && copySql("SELECT phone FROM members WHERE first_name = 'Mike'")[0].phone === '01481 111111',
-      'if a message was missed, the backup copy asks for everything and gets it: ' + out);
+    [code] = await post({ ...base, sent_at: String(Date.now() / 1000), items: [{ t: 'members', k: '1', ts: 9e15, n: 'z', d: 1, row: null }] }, undefined, 'y'.repeat(64));
+    check(code === 401 && n(homeSql, 'SELECT COUNT(*) n FROM members WHERE id = 1') === 1, 'a message signed with another key changes nothing');
+    [code, ans, sigOk] = await post({ ...base, cursor: Number(st.log_floor || 0), sent_at: String(Date.now() / 1000), items: [{ t: 'members', k: '1', ts: Date.now() + 1000, n: 'zz',
+      d: 0, row: { id: 1, first_name: 'Dave', last_name: 'Le Page', postcode: 'GY1 2AB', created_at: 'x', shoe_size: 9 } }] });
+    check(code === 200 && ans.note.includes('members.shoe_size'), 'columns this copy does not have yet are skipped, with a note');
+    check(sigOk, 'the second copy signs its answers');
+    sync(['--full']);
+    check(shedSql('SELECT created_at FROM members WHERE id = 1')[0].created_at === 'x', 'a full swap settles any difference');
 
-    // Out of date
-    copySql("UPDATE sync_state SET value = ? WHERE key = 'last_received_at'", [String(Math.floor(Date.now() / 1000) - 7200)]);
-    await cp.goto(COPY + '/admin/?p=here');
-    check(!!(await cp.$('.copy-banner.stale')) && (await cp.textContent('.copy-banner')).includes('may be out of date'),
-      'if the Shed PC has not been in touch for over 10 minutes, the backup copy says the list may be out of date');
-    check(execFileSync('php', [path.join(ROOT, 'tools/cron.php')], { env: copyEnv }).toString().includes('Nothing due'), 'the backup copy never sends the email reports');
-    check(sync([], copyEnv).includes('This is the backup copy'), 'the sync tool on the backup copy just says when it last heard from the Shed');
+    // The second copy is rebuilt from scratch: everything is sent again
+    servers[1].kill();
+    await new Promise((res) => setTimeout(res, 300));
+    for (const f of fs.readdirSync(tmp)) if (f.startsWith('home.sqlite')) fs.rmSync(path.join(tmp, f));
+    servers[1] = spawn('php', ['-S', `127.0.0.1:${HOME_PORT}`, '-t', path.join(ROOT, 'public')], { env: homeEnv, stdio: 'ignore' });
+    await new Promise((res) => setTimeout(res, 800));
+    homeSql('SELECT 1');
+    out = sync();
+    check(out.includes('Swapped everything') && n(homeSql, 'SELECT COUNT(*) n FROM members') === n(shedSql, 'SELECT COUNT(*) n FROM members')
+      && n(homeSql, 'SELECT COUNT(*) n FROM signins') === n(shedSql, 'SELECT COUNT(*) n FROM signins'), 'a second copy set up afresh gets everything again: ' + out);
+
+    // Out of touch, reports, tools
+    homeSql("UPDATE sync_state SET value = ? WHERE key = 'last_received_at'", [String(Math.floor(Date.now() / 1000) - 7200)]);
+    const gg2 = await from('203.0.113.9');
+    await gg2.goto(HOME + '/admin/');
+    await gg2.fill('input[name=username]', 'chair'); await gg2.fill('input[name=password]', 'chair-own-pass1'); await gg2.click('button.primary');
+    await gg2.goto(HOME + '/admin/?p=here');
+    check(((await gg2.textContent('.sync-banner').catch(() => '')) || '').includes('Not in touch with the Shed PC') && !!(await gg2.$('main p.flash.error')),
+      'if the Shed PC has not been in touch for over 10 minutes, the second copy warns that the list may be out of date');
+    check(php(homeEnv, "require '" + ROOT + "/lib/reports.php'; echo json_encode(run_due_reports(new DateTimeImmutable('+8 days')));") === '[]', 'only the Shed PC sends the email reports');
+    check(sync(['--status'], homeEnv).includes('Last in touch with the Shed PC'), 'the sync tool on the second copy says when it last heard from the Shed');
+    check(sync(['--loop', '1'], { ...shedEnv, SHED_SYNC_KEY: '' }) === '', 'the scheduled task does nothing quietly when there is no second copy');
+
+    // Every new row in a copied table goes through insert_row (so the two copies never pick the same number)
+    const bad = [];
+    for (const dir of ['lib', 'public', 'public/admin', 'tools']) {
+      for (const f of fs.readdirSync(path.join(ROOT, dir)).filter((x) => x.endsWith('.php'))) {
+        const rel = dir + '/' + f;
+        if (['lib/sync.php', 'lib/db.php'].includes(rel)) continue;
+        const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+        if (/INSERT\s+(OR\s+\w+\s+)?INTO\s+(members|sessions|food_options|signins|admins|scheduled_reports|report_log|extra_sessions)\b/i.test(src)) bad.push(rel);
+      }
+    }
+    check(!bad.length, 'every new row in a copied table uses insert_row ' + bad.join(' '));
     check(errs.length === 0, 'no JavaScript errors ' + errs.join(' '));
   } catch (e) {
     failures++; console.log('FAIL (crash) ' + e.stack);
   } finally {
     if (browser) await browser.close();
+    if (fake) fake.close();
     servers.forEach((s) => s.kill());
     fs.rmSync(tmp, { recursive: true, force: true });
     console.log(`\n${passes} passed, ${failures} failed`);

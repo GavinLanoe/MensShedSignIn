@@ -6,7 +6,7 @@
 # Tasks (all run as SYSTEM, whether or not anyone is logged in):
 #   Shed sign-in - reports   every 10 minutes   tools\cron.php    (sends due email reports)
 #   Shed sign-in - backup copy  every 5 minutes, running for 5 minutes  tools\sync.php --loop 290
-#                            (sends changes to the backup copy within seconds; does nothing if none is set up)
+#                            (swaps changes with the second copy every few seconds; does nothing if none is set up)
 #   Shed sign-in - backup    daily at 02:30     tools\backup.php  (safe copy of the database)
 #   Shed sign-in - update    daily at 03:15     tools\update.php  (installs tested changes from GitHub)
 # Output is written to logs\*.log in the app folder. Running this again replaces the tasks.

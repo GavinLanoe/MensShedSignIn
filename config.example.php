@@ -15,10 +15,14 @@ return [
     // 'restart_command' => ['C:\\MensShed\\nssm.exe', 'restart', 'ShedSignin'],
     // 'update_notify'   => true,
 
-    // Backup copy at another site (see the README). On the Shed PC, where to send changes:
+    // Second copy at another site (see the README). On the Shed PC, where the second copy is:
     // 'sync_url' => 'https://signin.example.org/sync.php',
     // 'sync_key' => 'make one with: php tools/sync.php --new-key',
-    // On the backup copy itself (the same key):
-    // 'role'     => 'copy',
+    // On the second copy, only the same key:
     // 'sync_key' => '…',
+
+    // Who can reach this computer (see "Who can reach it" in the README)
+    // 'trusted_proxies'   => ['127.0.0.1'],   // behind a reverse proxy: its address
+    // 'geo_countries'     => ['GG'],          // only addresses in Guernsey (run tools/geo_update.php monthly)
+    // 'kiosk_allow_local' => false,           // no sign-in screen on this computer's local network
 ];

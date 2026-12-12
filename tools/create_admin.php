@@ -32,7 +32,6 @@ if ($id = $q->fetchColumn()) {
         ->execute($email !== '' ? [$hash, $email, $id] : [$hash, $id]);
     echo "Password changed for $user.\n";
 } else {
-    db()->prepare('INSERT INTO admins (username, password_hash, email, created_at) VALUES (?, ?, ?, ?)')
-        ->execute([$user, $hash, $email, date('Y-m-d H:i:s')]);
+    insert_row('admins', ['username' => $user, 'password_hash' => $hash, 'email' => $email, 'created_at' => date('Y-m-d H:i:s')]);
     echo "Admin $user created.\n";
 }

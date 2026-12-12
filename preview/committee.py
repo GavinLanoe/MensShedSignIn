@@ -147,7 +147,8 @@ footer{{padding:22px max(5vw,16px);color:var(--muted);font-size:15px}}
         <li>The screen is locked to the sign-in page (Windows kiosk mode), with its own large keyboard.</li>
         <li>The database is backed up every night. Updates install themselves overnight, never during a session, and undo themselves if anything goes wrong.</li>
         <li>Volunteers can reach the admin pages from home through a private, encrypted link (Tailscale), without opening the Shed's internet to the public.</li>
-        <li>A <b>backup copy</b> on a second computer away from the Shed is kept up to date within seconds. If there is a fire, Who's here and the emergency contacts can be opened there, with a note of when the Shed PC was last in touch. The Shed carries on working on its own if the link is down.</li>
+        <li>A <b>second copy</b> runs on a computer away from the Shed, and the two are kept in step within seconds: changes can be made on either, and if the same thing is changed on both, the most recent change is kept. If there is a fire, Who's here and the emergency contacts can be opened there, with a note of when the Shed PC was last in touch. Each carries on working on its own if the link is down.</li>
+        <li>The sign-in screen only works at the Shed (its internet address is followed through its No-IP name), and the second copy only answers internet addresses in Guernsey. Admin accounts with the shared starter password only work at the Shed.</li>
         <li>Emails are sent through the Shed's own email account.</li>
       </ul>
     </div>
@@ -175,7 +176,7 @@ footer{{padding:22px max(5vw,16px);color:var(--muted);font-size:15px}}
       <li><b>The PC.</b> <span>A touch-screen PC running Windows 10 or 11 <b>Pro</b>, needed for the locked kiosk mode.</span></li>
       <li><b>Membership list.</b> <span>Who provides it, as a spreadsheet, for importing.</span></li>
       <li><b>Membership secretary.</b> <span>The email address that is told when someone changes their details at the screen.</span></li>
-      <li><b>In an emergency.</b> <span>Who looks at the Who's here list if the building is evacuated (at the PC, or on the backup copy away from the Shed), and which committee members can open the backup copy from their phones.</span></li>
+      <li><b>In an emergency.</b> <span>Who looks at the Who's here list if the building is evacuated (at the PC, or on the second copy away from the Shed), and which committee members can open the second copy from their phones (each with their own password).</span></li>
     </ol>
   </div>
 </section>

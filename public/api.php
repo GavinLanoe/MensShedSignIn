@@ -9,9 +9,9 @@ start_app_session('shed_kiosk');
 $in = json_decode(file_get_contents('php://input') ?: '[]', true) ?: [];
 $action = $_GET['action'] ?? ($in['action'] ?? 'status');
 
-// The backup copy has no sign-in screen. It still answers "status" (the nightly update checks it).
-if (is_copy() && !in_array($action, ['status', 'photo'], true)) {
-    json_out(['ok' => false, 'error' => 'copy', 'message' => 'This is the backup copy: please sign in on the screen at the Shed.'], 403);
+// Only the Shed may use the sign-in screen (Settings: "Where the sign-in screen can be used").
+if (!kiosk_allowed()) {
+    json_out(['ok' => false, 'error' => 'place', 'message' => 'Please sign in on the screen at the Shed.'], 403);
 }
 
 try {
@@ -135,9 +135,7 @@ try {
                 // A new visitor: add them, so next time their details are ready to confirm.
                 $member = $p['new'] + ['member_type' => 'visitor', 'active' => 1, 'created_at' => date('Y-m-d H:i:s'),
                     'notes' => 'Added themselves at the sign-in screen.', 'source' => $state['demo'] ? 'kiosk-demo' : 'kiosk'];
-                db()->prepare('INSERT INTO members (' . implode(',', array_keys($member)) . ') VALUES ('
-                    . implode(',', array_fill(0, count($member), '?')) . ')')->execute(array_values($member));
-                $member['id'] = (int)db()->lastInsertId();
+                $member['id'] = insert_row('members', $member);
             } else {
                 $member = pending_member(['changes' => []] + $p); // as stored, before this visit's changes
                 if (!$member) {
@@ -177,9 +175,7 @@ try {
                 'demo' => $state['demo'] ? 1 : 0,
                 'person_type' => $member['member_type'],
             ];
-            db()->prepare('INSERT INTO signins (' . implode(',', array_keys($row)) . ') VALUES ('
-                . implode(',', array_fill(0, count($row), '?')) . ')')->execute(array_values($row));
-            $id = (int)db()->lastInsertId();
+            $id = insert_row('signins', $row);
             unset($_SESSION['pending']);
             clear_failures('kiosk');
 
@@ -471,6 +467,5 @@ function status_payload(): array
         'reset_seconds' => max(3, (int)setting('reset_seconds')),
         'now' => date('H:i'),
         'committee' => committee_in($state['demo']),
-        'copy' => is_copy(),
     ];
 }

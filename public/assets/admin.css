@@ -127,6 +127,5 @@ a.tile.link-tile:hover { background: #eef8f1; }
 .committee-card .small { font-size: 14px; margin: 4px 0 10px; }
 
 /* Backup copy: how up to date it is, on every page */
-.copy-banner { background: #e4eef7; color: #12324f; border-bottom: 3px solid #2f6ca3; padding: 10px 24px; font-size: 16px; }
-.copy-banner.stale { background: #fde8e8; color: #6b1010; border-bottom-color: var(--error); }
-@media print { .copy-banner { border: 1px solid #999; } }
+.sync-banner { background: #fde8e8; color: #6b1010; border-bottom: 3px solid var(--error); padding: 10px 24px; font-size: 16px; }
+@media print { .sync-banner { border: 1px solid #999; } }

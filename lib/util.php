@@ -15,11 +15,6 @@ function json_out(array $data, int $status = 200): never
     exit;
 }
 
-function client_ip(): string
-{
-    return $_SERVER['REMOTE_ADDR'] ?? 'cli';
-}
-
 function start_app_session(string $name): void
 {
     if (session_status() === PHP_SESSION_ACTIVE) {
