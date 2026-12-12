@@ -21,7 +21,7 @@ return [
     // On the second copy, only the same key:
     // 'sync_key' => '…',
 
-    // Who can reach this computer (see "Who can reach it" in the README)
+    // Who can reach this computer: set on the Settings page. These are only used until that page is saved.
     // 'trusted_proxies'   => ['127.0.0.1'],   // behind a reverse proxy: its address
     // 'geo_countries'     => ['GG'],          // only addresses in Guernsey (run tools/geo_update.php monthly)
     // 'kiosk_allow_local' => false,           // no sign-in screen on this computer's local network

@@ -25,7 +25,7 @@ const SYNC_MAX_SKEW = 600;      // how far apart the two computers' clocks may b
 const SYNC_FULL_EVERY = 86400;  // swap everything once a day, to settle anything that was missed
 const SYNC_BATCH = 5000;        // more changed rows than this: swap everything instead
 // Settings that belong to one computer only and are never copied.
-const SYNC_LOCAL_SETTINGS = ['cron_key', 'last_cron', 'update_status'];
+const SYNC_LOCAL_SETTINGS = ['cron_key', 'last_cron', 'update_status', 'trusted_proxies', 'geo_countries', 'kiosk_allow_local', 'geo_tried'];
 
 /** Tables that are copied, with the column that identifies a row. (login_attempts stays on each computer.) */
 function sync_tables(): array
@@ -85,7 +85,7 @@ function sync_setup(PDO $pdo): void
         deleted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (tbl, k))');
     $pdo->exec('CREATE TABLE IF NOT EXISTS sync_flags (applying INTEGER NOT NULL)');
     $linked = sync_mode() !== 'alone';
-    $stamp = 'v' . SYNC_VERSION . '.1' . ($linked ? ':on' : ':off'); // change when the triggers change
+    $stamp = 'v' . SYNC_VERSION . '.2' . ($linked ? ':on' : ':off'); // change when the triggers change
     $q = $pdo->query("SELECT value FROM sync_state WHERE key = 'triggers'");
     if ($q->fetchColumn() === $stamp) {
         return; // already set up like this

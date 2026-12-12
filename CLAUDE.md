@@ -20,9 +20,12 @@ Plain British English in anything the site shows; readers are not technical.
   Triggers keep `sync_meta` (per-row ms time + node, tombstones) and `sync_log`; most recent change wins (ties: node id). Requests
   and answers are HMAC-signed. New rows in copied tables MUST use `insert_row()` (odd ids at the Shed, even on the second copy; the
   sync test checks this). New tables go in `sync_tables()`; per-computer settings in `SYNC_LOCAL_SETTINGS`. Test: `node tests/sync_test.js`.
-- lib/access.php: `client_ip()` (trusted_proxies + X-Forwarded-For), `kiosk_allowed()` (loopback, LAN unless kiosk_allow_local=false,
-  setting kiosk_allow: IPs/CIDRs/No-IP names), `geo_guard()` in bootstrap (config geo_countries, data/geo.json from DB-IP via
-  tools/geo_update.php; sync.php defines NO_GEO_GUARD). Starter-password accounts can't log in from non-private addresses.
+- lib/access.php (all set on Settings; config.php values are fallbacks until saved): `client_ip()` (trusted_proxies +
+  X-Forwarded-For; XFF from an unlisted private address = 'unknown'), `kiosk_allowed()` (loopback, LAN if kiosk_allow_local,
+  shared setting kiosk_allow: IPs/CIDRs/No-IP names), `geo_guard()` in bootstrap (geo_countries, data/geo.json from DB-IP, refreshed
+  monthly after a response; sync.php defines NO_GEO_GUARD). trusted_proxies, geo_countries, kiosk_allow_local are per-computer
+  (SYNC_LOCAL_SETTINGS). Saving is tried on the current request first (ACCESS_TRY) so admins can't lock themselves out;
+  recovery: `php tools/access.php`. Starter-password accounts can't log in from non-private addresses.
 - Reports are sent once per session/period (`report_log` unique key). `run_due_reports()` is safe to call any time.
 - Test: `ADMIN_PASSWORD=testpassword123 node tests/e2e.js` (uses its own temporary database via `SHED_DB_PATH`).
 - Starter admins (chair, secretary, treasurer, shedmanager) are seeded in `lib/db.php` with the simple shared password `shed2026` (owner's choice: the site is only on the Shed's network) and `starter_password = 1`; the Admins page nags until they're changed.

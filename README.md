@@ -167,18 +167,11 @@ A second copy of the system can run on another computer, for example a web serve
    ```php
    <?php
    return [
-       'sync_key'          => 'THE KEY',
-       'trusted_proxies'   => ['127.0.0.1'],   // the address of your reverse proxy, as this server sees it
-       'geo_countries'     => ['GG'],          // only addresses in Guernsey (see below)
-       'kiosk_allow_local' => false,           // no sign-in screen on the home network
+       'sync_key' => 'THE KEY',
    ];
    ```
-   Don't create an admin account: they arrive from the Shed. Add to cron:
-   ```
-   15 3 * * * php /path/to/tools/update.php
-   40 4 2 * * php /path/to/tools/geo_update.php
-   ```
-   and run `php tools/geo_update.php` once now. It doesn't need the reports cron job.
+   Don't create an admin account: they arrive from the Shed. Add the nightly update to cron (`15 3 * * * php /path/to/tools/update.php`). It doesn't need the reports cron job.
+   Once the copies are linked, open the home server's admin **Settings** page from your home network and set **Who can reach this site** (your reverse proxy, Guernsey only) and untick "Also on this computer's local network" under **Where the sign-in screen can be used**: see below.
 3. **On the Shed PC**: add to `config.php`:
    ```php
    'sync_url' => 'https://signin.example.org/sync.php',   // or http://home-server.your-tailnet.ts.net/sync.php over Tailscale
@@ -192,16 +185,20 @@ The two computers' clocks must be right (within 10 minutes of each other, and "m
 
 ### Who can reach it
 
-**The sign-in screen only works at the Shed.** On every copy it works on the computer itself and on its local network (unless `'kiosk_allow_local' => false`), and from the addresses listed on the **Settings** page under **Where the sign-in screen can be used**. Put the Shed's **No-IP name** there (for example `mensshed.ddns.net`): it is looked up every few minutes, so it keeps working when the fibre's address changes. If the Shed PC ever fails, the tablet at the Shed can then use the second copy's sign-in screen instead. Anyone else sees "Sign in at the Shed" (the admin pages still work). On a computer with no second copy and an empty list, the screen works from anywhere, as before.
+All of this is set on the admin **Settings** page.
 
-**Only from Guernsey.** With `'geo_countries' => ['GG']` in `config.php`, the whole site answers only internet addresses in Guernsey, plus the computer itself, local networks, Tailscale and the Shed's addresses above. Everyone else gets "This site can only be used from Guernsey". The list of Guernsey addresses comes from the free **DB-IP** country list (IP Geolocation by [DB-IP](https://db-ip.com), CC BY 4.0), downloaded by `tools/geo_update.php` into `data/geo.json`; they publish a new one each month, hence the monthly cron line. If the list is missing, outside addresses are refused (local networks still work). `php tools/geo_update.php --check 1.2.3.4` says whether an address would be let in. IP location lists are good at country level but not perfect: if a Guernsey phone or broadband address is turned away, add `'JE'` or `'GB'` or ask for it to be added to the Shed list. `sync.php` is left out of the country check, as it only accepts messages signed with the key.
+**The sign-in screen only works at the Shed** (**Where the sign-in screen can be used**). On every copy it works on the computer itself, and on its local network unless "Also on this computer's local network" is unticked (a setting for each computer: untick it on a server at home). Add the Shed's **No-IP name** to the list (for example `mensshed.ddns.net`): it is looked up every few minutes, so it keeps working when the fibre's address changes. The list is shared by both copies, so if the Shed PC ever fails, the tablet at the Shed can use the second copy's sign-in screen instead. Anyone else sees "Sign in at the Shed" (the admin pages still work). On a computer with no second copy and an empty list, the screen works from anywhere, as before.
 
-**Behind a reverse proxy** (nginx, Caddy, Apache…), list the proxy's address in `'trusted_proxies'` so the visitor's own address is used. The proxy must pass it on, for example in nginx:
+**Only from Guernsey** (**Who can reach this site**, a setting for each computer). Tick Guernsey (or other countries) and the whole site answers only internet addresses there, plus the computer itself, local networks, Tailscale and the Shed addresses. Everyone else gets "This site can only be used from Guernsey". The list of addresses comes from the free **DB-IP** country list (IP Geolocation by [DB-IP](https://db-ip.com), CC BY 4.0). It is downloaded when you save, kept in `data/geo.json`, and refreshed by itself each month (or with **Download the latest list now**, or `php tools/geo_update.php`). If the list is missing, outside addresses are refused (local networks still work). Country lists are good but not perfect: if someone in Guernsey is turned away, add their address to the Shed addresses or tick Jersey or the United Kingdom as well. `sync.php` is left out of the country check, as it only accepts messages signed with the key.
+
+The page won't save a change that would turn away your own address. If you lock yourself out anyway, on the server: `php tools/access.php --countries off` (or `--show`, `--check 1.2.3.4`, `--trust-proxy 127.0.0.1`). Values in `config.php` (`trusted_proxies`, `geo_countries`, `kiosk_allow_local`) are used until the Settings page has been saved.
+
+**Behind a reverse proxy** (nginx, Caddy, Apache…), add the proxy's address as this server sees it (often 127.0.0.1) under **Reverse proxy** on the Settings page, so the visitor's own address is used. If the admin pages are reached through a proxy that isn't listed yet, they say so, with a button to add it. Until then the sign-in screen and the country check turn everyone away through it, rather than taking every visitor for the server itself. The proxy must pass the visitor's address on, for example in nginx:
 ```nginx
 proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 proxy_set_header Host $host;
 ```
-(Caddy does this by itself.) If a request comes from the proxy without an address, it is treated as an unknown outside address, so it is turned away rather than let in. Use https on the proxy: the Shed PC refuses to send over plain http except to local network or Tailscale addresses.
+(Caddy does this by itself.) Use https on the proxy: the Shed PC refuses to send over plain http except to local network or Tailscale addresses.
 
 ## Privacy notes
 
@@ -216,7 +213,7 @@ ADMIN_PASSWORD=testpassword123 node tests/e2e.js
 node tests/sync_test.js
 ```
 
-`node tests/sync_test.js` tests the second copy: a Shed PC and a second copy (behind a pretend reverse proxy) side by side, changes both ways, most recent change wins, deletions, photos, wrong keys, forged and replayed messages, a second copy rebuilt from scratch, the out-of-touch warning, the sign-in screen only at the Shed and the Guernsey-only restriction.
+`node tests/sync_test.js` tests the second copy: a Shed PC and a second copy (behind a pretend reverse proxy) side by side, changes both ways, most recent change wins, deletions, photos, wrong keys, forged and replayed messages, a second copy rebuilt from scratch, the out-of-touch warning, the sign-in screen only at the Shed, the Guernsey-only restriction and its Settings page (including not being able to lock yourself out).
 
 `node tests/e2e.js` runs a temporary copy of the site with its own database and a pretend mail server, then walks through the sign-in screen in a browser (food, health and safety, emails, closed hours, demo mode) and the admin pages (adding people, CSV import, reports, after-session and weekly email reports). Needs Node.js with Playwright and Chromium.
 
@@ -227,6 +224,6 @@ node tests/sync_test.js
 - `lib/db.php`: database tables, starter data and default settings. `lib/sessions.php`: opening times. `lib/mail.php`: email.
 - `public/cron.php`, `tools/cron.php`: send due reports. `tools/create_admin.php`: make or reset an admin from the command line.
 - `lib/sync.php`, `public/sync.php`, `tools/sync.php`: the second copy at another site.
-- `lib/access.php`, `tools/geo_update.php`: who may reach the site (sign-in screen only at the Shed, Guernsey only, reverse proxies).
+- `lib/access.php`, `tools/access.php`, `tools/geo_update.php`: who may reach the site (sign-in screen only at the Shed, countries, reverse proxies).
 - `tools/backup.php`: safe database backup. `tools/update.php`: update from GitHub with automatic roll-back.
 - `windows/install-tasks.ps1`: registers the Windows scheduled tasks.

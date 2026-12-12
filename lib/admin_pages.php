@@ -11,7 +11,8 @@ function flash(string $msg, string $kind = 'ok'): void
 
 function redirect(string $page, array $params = []): never
 {
-    header('Location: ./?' . http_build_query(['p' => $page] + $params));
+    [$page, $anchor] = array_pad(explode('#', $page, 2), 2, ''); // 'settings#site-access': back to that part of the page
+    header('Location: ./?' . http_build_query(['p' => $page] + $params) . ($anchor !== '' ? '#' . $anchor : ''));
     exit;
 }
 
@@ -59,6 +60,10 @@ function head(string $title, bool $nav = true): void
     if (!empty($_SESSION['from_kiosk'])) {
         echo '<div class="kiosk-note" id="kiosk-note" hidden>No one has touched the screen for a while. '
             . 'Going back to the sign-in screen in <b id="kiosk-count">15</b> seconds. <button type="button" class="btn small" id="kiosk-stay">Stay here</button></div>';
+    }
+    if ($nav && proxy_unlisted()) {
+        echo '<div class="sync-banner">This site is reached through a reverse proxy that is not set up yet, so the sign-in screen and the country check turn everyone away. '
+            . '<a href="./?p=settings#site-access">Set it up</a></div>';
     }
     if ($nav && ($sw = sync_warning()) !== '') {
         echo '<div class="sync-banner">' . $sw . ' <a href="./?p=settings#second-copy">Details</a></div>';
@@ -169,17 +174,18 @@ function sync_warning(): string
 /** Settings page: where the sign-in screen may be used. */
 function kiosk_place_card(): void
 {
-    global $CONFIG;
     $ip = client_ip();
     $list = kiosk_allow_list();
+    $local = access_value('kiosk_allow_local');
     echo '<section class="card" id="kiosk-place"><h2>Where the sign-in screen can be used</h2>'
         . '<p>The sign-in screen only works at the Shed. It always works on this computer itself'
-        . (($CONFIG['kiosk_allow_local'] ?? true) ? ' and on its local network' : '')
+        . ($local ? ' and on its local network' : '')
         . '. Add the Shed\'s internet address here, or better its No-IP (dynamic DNS) name such as <i>mensshed.ddns.net</i>, '
-        . 'which keeps working when the address changes. One per line; address ranges like 203.0.113.0/24 are fine too.</p>';
+        . 'which keeps working when the address changes. One per line; address ranges like 203.0.113.0/24 are fine too. '
+        . 'This list is the same on both copies.</p>';
     if (!$list) {
         echo '<p class="muted">' . (sync_mode() === 'alone' ? 'The list is empty, so the sign-in screen can be used from anywhere that can reach this computer.'
-            : 'The list is empty, so the sign-in screen can only be used on this computer and its local network.') . '</p>';
+            : 'The list is empty, so the sign-in screen can only be used on this computer' . ($local ? ' and its local network' : '') . '.') . '</p>';
     } else {
         foreach ($list as $entry) {
             if (ip_range($entry) === null) {
@@ -190,10 +196,52 @@ function kiosk_place_card(): void
     }
     echo '<form method="post">' . csrf_field() . '<input type="hidden" name="action" value="kiosk_allow">'
         . '<label>Shed addresses <textarea name="kiosk_allow" rows="3" maxlength="2000">' . h(implode("\n", $list)) . '</textarea></label>'
+        . '<label class="inline"><input type="checkbox" name="kiosk_allow_local" value="1"' . ($local ? ' checked' : '') . '> '
+        . 'Also on this computer\'s local network (<b>this computer only</b>: untick it on a server at home)</label>'
         . '<p class="muted">Your address now: <b>' . h($ip) . '</b>' . (kiosk_allowed($ip) ? ' (the sign-in screen works here).' : ' (the sign-in screen does not work here).') . '</p>'
-        . '<button class="btn primary">Save</button></form>';
-    if (($g = geo_summary()) !== '') {
-        echo '<p class="muted">' . h($g) . '</p>';
+        . '<button class="btn primary">Save</button></form></section>';
+}
+
+/** Settings page: reverse proxy and countries (this computer only). */
+function site_access_card(): void
+{
+    $remote = (string)($_SERVER['REMOTE_ADDR'] ?? '');
+    $fwd = trim((string)($_SERVER['HTTP_X_FORWARDED_FOR'] ?? ''));
+    $ip = client_ip();
+    $proxies = trusted_proxies();
+    $countries = geo_countries();
+    echo '<section class="card" id="site-access"><h2>Who can reach this site</h2>'
+        . '<p class="muted">These settings are for <b>this computer only</b> (they are not copied to the other copy). '
+        . 'They matter on a server that can be reached from the internet, such as a second copy at home. '
+        . 'This computer itself, local networks, Tailscale and the Shed addresses above can always get in.</p>';
+    echo '<p>Your address: <b>' . h($ip) . '</b>'
+        . ($ip !== $remote && $ip !== 'unknown' ? ', through the reverse proxy at ' . h($remote) : '') . '.'
+        . ($ip !== 'unknown' && $countries && !ip_is_private($ip) ? (geo_match($ip, $countries) ? ' It is in ' . h(implode(', ', $countries)) . '.' : '') : '') . '</p>';
+    if (proxy_unlisted()) {
+        echo '<div class="flash error">This page came through a reverse proxy at <b>' . h($remote) . '</b> (passing on ' . h($fwd) . ') '
+            . 'that is not listed below, so visitors\' addresses can\'t be told apart: the sign-in screen and the country check turn everyone away. '
+            . 'If that proxy is yours, add it.'
+            . '<form method="post" style="margin-top:8px">' . csrf_field() . '<input type="hidden" name="action" value="trust_proxy">'
+            . '<input type="hidden" name="proxy" value="' . h($remote) . '"><button class="btn">Add ' . h($remote) . ' as this server\'s reverse proxy</button></form></div>';
+    }
+    echo '<form method="post">' . csrf_field() . '<input type="hidden" name="action" value="site_access">'
+        . '<h3>Reverse proxy</h3><p class="muted">If this server is behind a reverse proxy (nginx, Caddy, Apache…), list the proxy\'s address '
+        . 'as this server sees it (often 127.0.0.1), one per line. The proxy must pass on the visitor\'s address (X-Forwarded-For). '
+        . 'Leave empty if there is no proxy.</p>'
+        . '<label>Reverse proxy addresses <textarea name="trusted_proxies" rows="2" maxlength="500">' . h(implode("\n", $proxies)) . '</textarea></label>'
+        . '<h3>Countries</h3><p class="muted">Only let in internet addresses in these countries. Tick none to allow any country.</p><div class="row">';
+    foreach (GEO_COMMON as $cc => $name) {
+        echo '<label class="inline"><input type="checkbox" name="countries[]" value="' . $cc . '"' . (in_array($cc, $countries, true) ? ' checked' : '') . '> '
+            . h($name) . '</label>';
+    }
+    echo '</div><label>Other countries (two-letter codes, e.g. IE ES) <input name="countries_other" value="'
+        . h(implode(' ', array_diff($countries, array_keys(GEO_COMMON)))) . '" maxlength="100"></label>'
+        . '<button class="btn primary">Save</button> <span class="muted">You can\'t save a change that would turn away your own address.</span></form>';
+    if ($countries) {
+        echo '<p class="muted" style="margin-top:14px">' . h(geo_summary()) . ' It is refreshed by itself each month. '
+            . 'IP Geolocation by <a href="https://db-ip.com" rel="noopener">DB-IP</a>. Country lists are good, not perfect: if someone in Guernsey '
+            . 'is turned away, add their address to the Shed addresses or tick another country.</p>'
+            . '<form method="post">' . csrf_field() . '<input type="hidden" name="action" value="geo_download"><button class="btn">Download the latest list now</button></form>';
     }
     echo '</section>';
 }
@@ -966,8 +1014,55 @@ function page_settings(): void
                 redirect('settings#kiosk-place');
             }
             set_setting('kiosk_allow', implode("\n", array_slice($entries, 0, 20)));
-            flash($entries ? 'Saved. The sign-in screen works at: ' . implode(', ', $entries) . ' (and on this computer\'s local network).' : 'Saved: no Shed addresses.');
+            set_setting('kiosk_allow_local', !empty($_POST['kiosk_allow_local']) ? '1' : '0');
+            flash($entries ? 'Saved. The sign-in screen works at: ' . implode(', ', $entries) . (!empty($_POST['kiosk_allow_local']) ? ' (and on this computer\'s local network).' : '.')
+                : 'Saved: no Shed addresses.');
             redirect('settings#kiosk-place');
+        } elseif ($act === 'trust_proxy' || $act === 'site_access') {
+            $proxies = $act === 'trust_proxy' ? array_values(array_unique([...trusted_proxies(), trim((string)($_POST['proxy'] ?? ''))]))
+                : split_list((string)($_POST['trusted_proxies'] ?? ''));
+            $countries = $act === 'trust_proxy' ? geo_countries() : array_values(array_unique(array_map('strtoupper', [
+                ...array_intersect((array)($_POST['countries'] ?? []), array_keys(GEO_COMMON)), ...split_list((string)($_POST['countries_other'] ?? ''))])));
+            $bad = [...array_filter($proxies, fn($p) => ip_range($p) === null), ...array_filter($countries, fn($c) => !preg_match('/^[A-Z]{2}$/', $c))];
+            if ($bad) {
+                flash('These do not look right: ' . implode(', ', $bad) . ' (proxies are addresses like 127.0.0.1; countries are two letters like GG).', 'error');
+                redirect('settings#site-access');
+            }
+            // Try the new settings on this very request first, so nobody can lock themselves out.
+            $try = ['trusted_proxies' => $proxies, 'geo_countries' => $countries];
+            $data = null;
+            $d = geo_data();
+            if ($countries && (!$d || array_diff($countries, $d['countries'] ?? []))) {
+                [$ok, $msg, $data] = geo_download($countries);
+                if (!$ok) {
+                    flash($msg . ' Nothing was changed.', 'error');
+                    redirect('settings#site-access');
+                }
+                $try['geo_data'] = $data;
+            }
+            $GLOBALS['ACCESS_TRY'] = $try;
+            $ip = client_ip();
+            $allowed = geo_allowed($ip);
+            $GLOBALS['ACCESS_TRY'] = [];
+            if (!$allowed) {
+                flash('Not saved: your own address (' . $ip . ') would be turned away' . ($ip === 'unknown' ? ', as it comes through a reverse proxy that is not listed' : '')
+                    . '. Make the change from an allowed address, the home network or the server itself.', 'error');
+                redirect('settings#site-access');
+            }
+            if ($data) {
+                geo_save($data);
+            }
+            set_setting('trusted_proxies', implode("\n", $proxies));
+            set_setting('geo_countries', implode(' ', $countries));
+            flash('Saved. ' . ($countries ? 'Only addresses in ' . implode(', ', $countries) . ' (and local networks and the Shed) can reach this site.' : 'Any country can reach this site.'));
+            redirect('settings#site-access');
+        } elseif ($act === 'geo_download') {
+            [$ok, $msg, $data] = geo_download(geo_countries());
+            if ($ok) {
+                geo_save($data);
+            }
+            flash($msg, $ok ? 'ok' : 'error');
+            redirect('settings#site-access');
         } elseif ($act === 'mail_test') {
             $to = trim($_POST['test_to'] ?? '');
             $r = send_mail($to, setting('site_name') . ': test email', "This is a test email from the sign-in system.\n\nIf you can read this, email is working.");
@@ -1039,6 +1134,7 @@ function page_settings(): void
         . '<label>Send a test email to <input type="email" name="test_to" required></label><button class="btn">Send test</button></form></section>';
 
     kiosk_place_card();
+    site_access_card();
     second_copy_card();
     $u = json_decode(setting('update_status', '{}'), true) ?: [];
     echo '<section class="card"><h2>Software updates</h2>';

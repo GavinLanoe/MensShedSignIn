@@ -185,6 +185,37 @@ const tick = () => new Promise((r) => setTimeout(r, 15)); // so the next change 
     check(php({ ...homeEnv, SHED_GEO_COUNTRIES: 'JE' }, "echo json_encode([geo_allowed('203.0.113.7'), geo_allowed('203.0.113.8')]);") === '[true,false]',
       "the Shed's own address is always let in, whatever the country list says");
 
+    // ----- Who can reach the site: set on the Settings page, for each computer -----
+    await gg.goto(HOME + '/admin/?p=settings');
+    let card = await gg.textContent('#site-access');
+    check(card.includes('Your address: 203.0.113.9, through the reverse proxy at 127.0.0.1'), 'Settings shows the visitor\'s address and the reverse proxy');
+    check(await gg.isChecked('#site-access input[value=GG]'), 'the countries from config.php show as ticked');
+    await gg.fill('#site-access textarea[name=trusted_proxies]', '');
+    await gg.click('#site-access button.primary');
+    check((await gg.textContent('.flash')).includes('Not saved: your own address'), 'removing the proxy you are coming through is refused (you would be locked out)');
+    await gg.fill('#site-access input[name=countries_other]', 'Guernsey');
+    await gg.click('#site-access button.primary');
+    check((await gg.textContent('.flash')).includes('do not look right'), 'a country that is not a two-letter code is refused');
+    homeSql("INSERT OR REPLACE INTO settings (key, value) VALUES ('trusted_proxies', ''), ('geo_countries', '')");
+    await lan.goto(HOME + '/admin/?p=settings');
+    check((await lan.textContent('.sync-banner')).includes('reverse proxy that is not set up'), 'a reverse proxy that is not set up is pointed out on every admin page');
+    check(n(homeSql, "SELECT COUNT(*) n FROM settings WHERE key = 'trusted_proxies'") === 1 && (await lan.goto(HOME + '/')).status() === 403,
+      'and until it is, nobody gets the sign-in screen through it (not even taken for this computer)');
+    await lan.goto(HOME + '/admin/?p=settings');
+    await lan.click('#site-access button:has-text("as this server\'s reverse proxy")');
+    check((await lan.textContent('#site-access')).includes('Your address: 192.168.1.20'), 'one click adds it, and the visitor\'s own address is seen again');
+    await lan.check('#site-access input[value=GG]');
+    await lan.click('#site-access button.primary');
+    check((await lan.textContent('.flash')).includes('Only addresses in GG'), 'Guernsey only can be switched on from the Settings page');
+    check((await gb.goto(HOME + '/admin/')).status() === 403 && (await gg.goto(HOME + '/admin/')).status() === 200, 'and it works straight away');
+    sync();
+    check(n(shedSql, "SELECT COUNT(*) n FROM settings WHERE key IN ('trusted_proxies', 'geo_countries')") === 0,
+      'these settings stay on their own computer (the Shed PC is not limited to Guernsey by the home server\'s settings)');
+    check(php(homeEnv, "echo json_encode([geo_countries(), trusted_proxies()]);") === '[["GG"],["127.0.0.1"]]', 'and are used instead of config.php once saved');
+    out = execFileSync('php', [path.join(ROOT, 'tools/access.php'), '--countries', 'off'], { env: homeEnv }).toString();
+    check(out.includes('Any country') && (await gb.goto(HOME + '/admin/')).status() === 200, 'locked out? php tools/access.php --countries off on the server lets everyone in again');
+    homeSql("UPDATE settings SET value = 'GG' WHERE key = 'geo_countries'");
+
     // ----- Problems -----
     out = sync([], { ...shedEnv, SHED_SYNC_KEY: 'x'.repeat(40) });
     check(out.includes('keys on the two computers do not match'), 'a wrong key is refused: ' + out);
